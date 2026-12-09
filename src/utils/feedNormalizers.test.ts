@@ -7,7 +7,9 @@ import {
   mergeCelesTrakGroups,
   normalizeAdsbLolRecords,
   normalizeOpenSkyStates,
+  normalizeTleApiRecords,
 } from './feedNormalizers';
+import { buildSatRec } from './skyMath';
 
 test('categorizeOmm classifies satellite missions cleanly', () => {
   assert.equal(categorizeOmm('ISS (ZARYA)'), 'Space Station');
@@ -101,3 +103,43 @@ test('normalizeOpenSkyStates converts metric OpenSky arrays to aviation units', 
   assert.ok(result[0].altFt > 32000 && result[0].altFt < 33000);
   assert.ok(result[0].groundSpeedKts > 440 && result[0].groundSpeedKts < 455);
 });
+
+test('normalizeTleApiRecords converts TLE mirror JSON into valid SGP4 OMM records', () => {
+  const result = normalizeTleApiRecords({
+    member: [
+      {
+        satelliteId: 25544,
+        name: 'ISS [Segment 1]',
+        date: '2026-12-09T12:00:00+00:00',
+        line1: '1 25544U 98067A   26343.50000000  .00016717  00000-0  10270-3 0  9005',
+        line2: '2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537',
+      },
+      {
+        satelliteId: 48274,
+        name: 'CSS (TIANHE)',
+        date: '2026-12-09T12:00:00+00:00',
+        line1: '1 48274U 21035A   26343.50000000  .00021000  00000-0  22000-3 0  9991',
+        line2: '2 48274  41.4750 105.1200 0004120 210.4500 149.6100 15.61000000123456',
+      },
+      {
+        satelliteId: 99999,
+        name: 'BROKEN',
+        line1: 'bad line 1',
+        line2: 'bad line 2',
+      },
+    ],
+  });
+
+  assert.equal(result.length, 2);
+  assert.equal(result[0].OBJECT_NAME, 'ISS (ZARYA)');
+  assert.equal(result[0].OBJECT_ID, '1998-067A');
+  assert.equal(result[0].CATEGORY, 'Space Station');
+  assert.ok(Math.abs(result[0].INCLINATION - 51.6416) < 0.001);
+  assert.ok(Math.abs(result[0].MEAN_MOTION - 15.72125391) < 0.001);
+
+  const satrec = buildSatRec(result[0]);
+  assert.equal(satrec.error, 0);
+  assert.equal(result[1].OBJECT_ID, '2021-035A');
+  assert.equal(buildSatRec(result[1]).error, 0);
+});
+

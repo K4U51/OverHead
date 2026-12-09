@@ -10,6 +10,7 @@ import {
   mergeCelesTrakGroups,
   normalizeAdsbLolRecords,
   normalizeOpenSkyStates,
+  normalizeTleApiRecords,
 } from './src/utils/feedNormalizers.ts';
 import {
   buildAircraftMediaInfo,
@@ -26,13 +27,15 @@ const PORT = Number(process.env.PORT || 3000);
 const IS_PROD = process.env.NODE_ENV === 'production';
 
 interface SatCacheEntry {
-  source: 'celestrak' | 'catalog';
+  source: 'celestrak' | 'tle-api' | 'catalog';
   fetchedAt: number;
   satellites: OmmRecord[];
 }
 
 let satCache: SatCacheEntry | null = null;
-const SAT_CACHE_TTL_MS = 15 * 60 * 1000;
+let celestrakBlockedUntil = 0;
+const SAT_LIVE_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const SAT_FALLBACK_CACHE_TTL_MS = 30 * 1000;
 
 async function fetchWithTimeout(url: string, timeoutMs = 6000): Promise<Response> {
   const controller = new AbortController();
@@ -50,46 +53,115 @@ async function fetchWithTimeout(url: string, timeoutMs = 6000): Promise<Response
   }
 }
 
+async function fetchTleBatch(url: string, catHint?: string): Promise<OmmRecord[] | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchWithTimeout(url, 6500);
+      if (res.ok) {
+        const json = await res.json();
+        return normalizeTleApiRecords(json, catHint);
+      }
+      if (res.status !== 429 && res.status < 500) {
+        return null;
+      }
+    } catch {
+      // Retry transient timeout/network error once
+    }
+    if (attempt === 0) {
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+  return null;
+}
+
+async function loadSatellitesFromTleMirror(): Promise<OmmRecord[] | null> {
+  const [p1, gps] = await Promise.all([
+    fetchTleBatch('https://tle.ivanstanojevic.me/api/tle/?page=1&page-size=100&sort=popularity&sort-dir=desc'),
+    fetchTleBatch('https://tle.ivanstanojevic.me/api/tle/?search=GPS&page-size=50', 'Navigation'),
+  ]);
+
+  await new Promise((r) => setTimeout(r, 120));
+
+  const [p2, starlink] = await Promise.all([
+    fetchTleBatch('https://tle.ivanstanojevic.me/api/tle/?page=2&page-size=100&sort=popularity&sort-dir=desc'),
+    fetchTleBatch('https://tle.ivanstanojevic.me/api/tle/?search=STARLINK&page-size=50', 'Communications'),
+  ]);
+
+  return mergeCelesTrakGroups(
+    [
+      { rows: p1, limit: 100 },
+      { rows: p2, limit: 90 },
+      { rows: gps, defaultCategory: 'Navigation', limit: 40 },
+      { rows: starlink, defaultCategory: 'Communications', limit: 40 },
+    ],
+    FALLBACK_OMM_CATALOG,
+    240,
+  );
+}
+
 async function loadSatellites(): Promise<SatCacheEntry> {
   const now = Date.now();
-  if (satCache && now - satCache.fetchedAt < SAT_CACHE_TTL_MS) {
-    return satCache;
+  if (satCache) {
+    const ttl =
+      satCache.source === 'catalog' || satCache.satellites.length < 180
+        ? SAT_FALLBACK_CACHE_TTL_MS
+        : SAT_LIVE_CACHE_TTL_MS;
+    if (now - satCache.fetchedAt < ttl) {
+      return satCache;
+    }
+  }
+
+  if (now >= celestrakBlockedUntil) {
+    try {
+      const [stationsRes, gpsRes, weatherRes, visualRes] = await Promise.allSettled([
+        fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=json', 5500),
+        fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=json', 5500),
+        fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=json', 5500),
+        fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json', 5500),
+      ]);
+
+      const readRows = async (res: PromiseSettledResult<Response>): Promise<OmmRecord[] | null> => {
+        if (res.status !== 'fulfilled') return null;
+        if (res.value.status === 403 || res.value.status === 429) {
+          celestrakBlockedUntil = now + 60 * 60 * 1000;
+          return null;
+        }
+        if (!res.value.ok) return null;
+        const data = (await res.value.json()) as OmmRecord[];
+        return Array.isArray(data) ? data : null;
+      };
+
+      const [stationsRows, gpsRows, weatherRows, visualRows] = await Promise.all([
+        readRows(stationsRes),
+        readRows(gpsRes),
+        readRows(weatherRes),
+        readRows(visualRes),
+      ]);
+
+      const satellites = mergeCelesTrakGroups(
+        [
+          { rows: stationsRows, defaultCategory: 'Space Station', limit: 40 },
+          { rows: gpsRows, defaultCategory: 'Navigation', limit: 40 },
+          { rows: weatherRows, defaultCategory: 'Weather', limit: 40 },
+          { rows: visualRows, limit: 100 },
+        ],
+        FALLBACK_OMM_CATALOG,
+        240,
+      );
+
+      if (satellites) {
+        satCache = { source: 'celestrak', fetchedAt: now, satellites };
+        return satCache;
+      }
+    } catch {
+      // Fall through to open-source TLE mirror
+    }
   }
 
   try {
-    const [stationsRes, gpsRes, weatherRes, visualRes] = await Promise.allSettled([
-      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=json', 5500),
-      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=json', 5500),
-      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=json', 5500),
-      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json', 5500),
-    ]);
-
-    const readRows = async (res: PromiseSettledResult<Response>): Promise<OmmRecord[] | null> => {
-      if (res.status !== 'fulfilled' || !res.value.ok) return null;
-      const data = (await res.value.json()) as OmmRecord[];
-      return Array.isArray(data) ? data : null;
-    };
-
-    const [stationsRows, gpsRows, weatherRows, visualRows] = await Promise.all([
-      readRows(stationsRes),
-      readRows(gpsRes),
-      readRows(weatherRes),
-      readRows(visualRes),
-    ]);
-
-    const satellites = mergeCelesTrakGroups(
-      [
-        { rows: stationsRows, defaultCategory: 'Space Station', limit: 40 },
-        { rows: gpsRows, defaultCategory: 'Navigation', limit: 40 },
-        { rows: weatherRows, defaultCategory: 'Weather', limit: 40 },
-        { rows: visualRows, limit: 100 },
-      ],
-      FALLBACK_OMM_CATALOG,
-      240,
-    );
-
-    if (satellites) {
-      satCache = { source: 'celestrak', fetchedAt: now, satellites };
+    const mirrorSats = await loadSatellitesFromTleMirror();
+    if (mirrorSats) {
+      satCache = { source: 'tle-api', fetchedAt: now, satellites: mirrorSats };
       return satCache;
     }
   } catch {

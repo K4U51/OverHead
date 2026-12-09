@@ -13,6 +13,7 @@ import type {
 } from '../types/sky';
 import { createEarthTextures } from '../utils/earthTexture';
 import { altKmToGlobeRadius, getSunDirectionVec3, latLonRadiusToVec3 } from '../utils/skyMath';
+import { pickClosestTargetOnScreen, type PickCandidate } from '../utils/skyPicking';
 
 interface GlobeViewportProps {
   observer: ObserverLocation;
@@ -293,6 +294,16 @@ export function GlobeViewport({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [hoveredChip, setHoveredChip] = useState<{
+    id: string;
+    label: string;
+    sub: string;
+    kind: 'satellite' | 'aircraft';
+    x: number;
+    y: number;
+    canvasW: number;
+    canvasH: number;
+  } | null>(null);
 
   // Latest props stored in refs so WebGLRenderer mounts once and never tears down on state changes
   const observerRef = useRef(observer);
@@ -711,51 +722,109 @@ export function GlobeViewport({
       renderer.compile(scene, camera);
     }
 
-    // Raycasting for Click/Tap Selection
-    const raycaster = new THREE.Raycaster();
-    const pointer = new THREE.Vector2();
+    // Screen-space + 3D Earth-occlusion picking for reliable click/tap & hover on planes and satellites
+    const pickItems: Array<{
+      id: string;
+      kind: 'satellite' | 'aircraft';
+      label: string;
+      sub: string;
+      pos: THREE.Vector3;
+    }> = [];
     let downX = 0;
     let downY = 0;
-    let activeSatIds: string[] = [];
-    let activeAdsbIds: string[] = [];
+    let downPointerId: number | null = null;
+    let pointerDownTime = 0;
+
+    const findTargetAtClientPos = (clientX: number, clientY: number, maxRadiusPx: number) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      const localX = clientX - rect.left;
+      const localY = clientY - rect.top;
+
+      camera.updateMatrixWorld();
+      const camPos: [number, number, number] = [camera.position.x, camera.position.y, camera.position.z];
+      const candidates: PickCandidate[] = [];
+
+      for (let i = 0; i < pickItems.length; i++) {
+        const item = pickItems[i];
+        _vecA.copy(item.pos).project(camera);
+        const sx = (_vecA.x * 0.5 + 0.5) * rect.width;
+        const sy = (-_vecA.y * 0.5 + 0.5) * rect.height;
+        candidates.push({
+          id: item.id,
+          kind: item.kind,
+          worldPos: [item.pos.x, item.pos.y, item.pos.z],
+          screenX: sx,
+          screenY: sy,
+          ndcZ: _vecA.z,
+        });
+      }
+
+      const hit = pickClosestTargetOnScreen(localX, localY, camPos, candidates, maxRadiusPx, GLOBE_RADIUS * 0.992);
+      if (!hit) return null;
+      const meta = pickItems.find((p) => p.id === hit.id);
+      return meta ? { meta, x: hit.screenX, y: hit.screenY, canvasW: rect.width, canvasH: rect.height } : null;
+    };
 
     const onPointerDown = (ev: PointerEvent) => {
       downX = ev.clientX;
       downY = ev.clientY;
+      downPointerId = ev.pointerId;
+      pointerDownTime = performance.now();
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (ev.pointerType === 'touch') return;
+      if (ev.buttons !== 0) {
+        canvas.style.cursor = 'grabbing';
+        setHoveredChip(null);
+        return;
+      }
+      const found = findTargetAtClientPos(ev.clientX, ev.clientY, 18);
+      if (found) {
+        canvas.style.cursor = 'pointer';
+        setHoveredChip({
+          id: found.meta.id,
+          label: found.meta.label,
+          sub: found.meta.sub,
+          kind: found.meta.kind,
+          x: found.x,
+          y: found.y,
+          canvasW: found.canvasW,
+          canvasH: found.canvasH,
+        });
+      } else {
+        canvas.style.cursor = 'grab';
+        setHoveredChip((prev) => (prev ? null : prev));
+      }
+    };
+
+    const onPointerLeave = () => {
+      canvas.style.cursor = 'grab';
+      setHoveredChip(null);
     };
 
     const onPointerUp = (ev: PointerEvent) => {
+      if (downPointerId !== null && ev.pointerId !== downPointerId) return;
+      downPointerId = null;
+
       const dx = ev.clientX - downX;
       const dy = ev.clientY - downY;
-      if (dx * dx + dy * dy > 36) return; // Dragging orbit, not a click
+      const elapsed = performance.now() - pointerDownTime;
+      // Tolerate slight finger jitter on tap while ignoring orbit drags
+      if (dx * dx + dy * dy > 196 || elapsed > 600) return;
 
-      const rect = canvas.getBoundingClientRect();
-      pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-      pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-
-      raycaster.setFromCamera(pointer, camera);
-      const satHits = raycaster.intersectObject(satInstanced, false);
-      const adsbHits = raycaster.intersectObject(adsbInstanced, false);
-
-      let chosenId: string | null = null;
-      let bestDist = Infinity;
-
-      if (satHits.length > 0 && satHits[0].instanceId !== undefined) {
-        bestDist = satHits[0].distance;
-        chosenId = activeSatIds[satHits[0].instanceId] ?? null;
-      }
-      if (adsbHits.length > 0 && adsbHits[0].instanceId !== undefined) {
-        if (adsbHits[0].distance < bestDist) {
-          chosenId = activeAdsbIds[adsbHits[0].instanceId] ?? null;
-        }
-      }
-
-      if (chosenId) {
-        onSelectTargetRef.current(chosenId);
+      const hitRadius = ev.pointerType === 'touch' ? 32 : 24;
+      const found = findTargetAtClientPos(ev.clientX, ev.clientY, hitRadius);
+      if (found) {
+        setHoveredChip(null);
+        onSelectTargetRef.current(found.meta.id);
       }
     };
 
     canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('pointerup', onPointerUp);
 
     // ResizeObserver for crisp layout transitions (desktop <-> mobile)
@@ -871,10 +940,10 @@ export function GlobeViewport({
         camera.position.setLength(minSurfaceClearance);
       }
 
-      // Update Satellites InstancedMesh
+      // Update Satellites InstancedMesh & reset screen-pick buffer
       const satCount = Math.min(sats.length, MAX_SAT_INSTANCES);
       satInstanced.count = satCount;
-      activeSatIds = [];
+      pickItems.length = 0;
 
       let selectedTargetVec: THREE.Vector3 | null = null;
       let selectedGroundVec: THREE.Vector3 | null = null;
@@ -882,10 +951,16 @@ export function GlobeViewport({
 
       for (let i = 0; i < satCount; i++) {
         const s = sats[i];
-        activeSatIds.push(s.id);
         const r = altKmToGlobeRadius(s.altKm, 'satellite', GLOBE_RADIUS);
         const [px, py, pz] = latLonRadiusToVec3(s.lat, s.lon, r);
         _vecA.set(px, py, pz);
+        pickItems.push({
+          id: s.id,
+          kind: 'satellite',
+          label: s.name,
+          sub: `${s.category} · ${Math.round(s.altKm)} km · ${s.elevationDeg.toFixed(0)}° El`,
+          pos: new THREE.Vector3(px, py, pz),
+        });
         _normal.copy(_vecA).normalize();
         _quat.setFromUnitVectors(_up, _normal);
 
@@ -922,7 +997,6 @@ export function GlobeViewport({
       // Update ADS-B Aircraft InstancedMesh
       const acCount = Math.min(acs.length, MAX_ADSB_INSTANCES);
       adsbInstanced.count = acCount;
-      activeAdsbIds = [];
       let selectedAcFound = false;
 
       // Scale aircraft smoothly down when zoomed very close so tightly grouped terminal traffic separates cleanly
@@ -934,10 +1008,16 @@ export function GlobeViewport({
 
       for (let i = 0; i < acCount; i++) {
         const ac = acs[i];
-        activeAdsbIds.push(ac.id);
         const r = altKmToGlobeRadius(ac.altKm, 'aircraft', GLOBE_RADIUS);
         const [px, py, pz] = latLonRadiusToVec3(ac.lat, ac.lon, r);
         _vecA.set(px, py, pz);
+        pickItems.push({
+          id: ac.id,
+          kind: 'aircraft',
+          label: ac.callsign,
+          sub: `${ac.aircraftType || 'Aircraft'} · ${Math.round(ac.altFt).toLocaleString()} ft · ${ac.elevationDeg.toFixed(0)}° El`,
+          pos: new THREE.Vector3(px, py, pz),
+        });
         _normal.copy(_vecA).normalize();
 
         // Compute local East & North tangent frame at aircraft position
@@ -1121,6 +1201,8 @@ export function GlobeViewport({
       clearTimeout(frameId);
       resizeObserver.disconnect();
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -1165,6 +1247,26 @@ export function GlobeViewport({
         data-testid="globe-canvas-container"
         className="w-full h-full cursor-grab active:cursor-grabbing"
       />
+
+      {hoveredChip && (
+        <div
+          className="pointer-events-none absolute z-20 px-2.5 py-1.5 rounded-md bg-[#0B101B]/95 border border-slate-700/90 shadow-lg text-xs max-w-[230px]"
+          style={{
+            left: Math.min(Math.max(12, hoveredChip.x + 14), Math.max(12, hoveredChip.canvasW - 235)),
+            top: Math.min(Math.max(12, hoveredChip.y - 18), Math.max(12, hoveredChip.canvasH - 68)),
+          }}
+        >
+          <div
+            className={`font-semibold truncate ${
+              hoveredChip.kind === 'satellite' ? 'text-cyan-300' : 'text-amber-300'
+            }`}
+          >
+            {hoveredChip.label}
+          </div>
+          <div className="text-[10px] font-mono-tabular text-slate-300 truncate">{hoveredChip.sub}</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Click to expand details</div>
+        </div>
+      )}
 
       {contextLost && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#07090E]/90 text-slate-300 text-sm">

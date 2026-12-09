@@ -100,6 +100,7 @@ export default function App() {
   const [trailsVersion, setTrailsVersion] = useState(0);
   const [selectedMedia, setSelectedMedia] = useState<TargetMediaInfo | null>(null);
   const [selectedMediaLoading, setSelectedMediaLoading] = useState(false);
+  const [detailsExpanded, setDetailsExpanded] = useState(false);
 
   // Fetch live CelesTrak open-source orbital elements (backend proxy or direct browser CORS)
   useEffect(() => {
@@ -584,6 +585,7 @@ export default function App() {
 
   const handleSelectTarget = useCallback((id: string | null) => {
     setSelectedId(id);
+    setDetailsExpanded(Boolean(id));
   }, []);
 
   return (
@@ -592,6 +594,8 @@ export default function App() {
       data-sat-count={allSatellites.length}
       data-adsb-count={allAircraft.length}
       data-overhead-count={overheadSatCount + overheadAcCount}
+      data-selected-id={selectedId ?? ''}
+      data-details-expanded={String(detailsExpanded)}
     >
       <HeaderBar
         filterMode={filterMode}
@@ -605,7 +609,7 @@ export default function App() {
         {/* Primary 3D Globe Viewport */}
         <section
           aria-label="3D Earth and overhead sky globe"
-          className="relative flex-1 min-h-0 h-[45dvh] lg:h-full overflow-hidden"
+          className="relative flex-1 min-h-0 lg:h-full overflow-hidden"
         >
           <GlobeViewport
             observer={observer}
@@ -642,6 +646,8 @@ export default function App() {
           selectedMedia={selectedMedia}
           selectedMediaLoading={selectedMediaLoading}
           selectedFlightViz={selectedFlightViz}
+          detailsExpanded={detailsExpanded}
+          onToggleDetailsExpanded={() => setDetailsExpanded((v) => !v)}
           onSelectTarget={handleSelectTarget}
           onTrackSelectedOnGlobe={() => handleCameraPresetChange('target')}
           nowMs={nowMs}

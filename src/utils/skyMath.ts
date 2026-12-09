@@ -148,6 +148,9 @@ export function enrichAircraftState(
 }
 
 export function buildSatRec(omm: OmmRecord): satellite.SatRec {
+  if (omm.TLE_LINE1 && omm.TLE_LINE2) {
+    return satellite.twoline2satrec(omm.TLE_LINE1, omm.TLE_LINE2);
+  }
   return satellite.json2satrec({
     ...omm,
     ELEMENT_SET_NO: omm.ELEMENT_SET_NO ?? 999,

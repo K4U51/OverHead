@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ChevronDown,
@@ -6,6 +6,8 @@ import {
   Crosshair,
   ExternalLink,
   MapPin,
+  Maximize2,
+  Minimize2,
   Plane,
   RefreshCw,
   Route,
@@ -63,6 +65,8 @@ interface SkyInspectorProps {
   selectedMedia: TargetMediaInfo | null;
   selectedMediaLoading: boolean;
   selectedFlightViz: FlightVisualizationData | null;
+  detailsExpanded: boolean;
+  onToggleDetailsExpanded: () => void;
   onSelectTarget: (id: string | null) => void;
   onTrackSelectedOnGlobe: () => void;
   nowMs: number;
@@ -135,6 +139,8 @@ export function SkyInspector({
   selectedMedia,
   selectedMediaLoading,
   selectedFlightViz,
+  detailsExpanded,
+  onToggleDetailsExpanded,
   onSelectTarget,
   onTrackSelectedOnGlobe,
   nowMs,
@@ -144,6 +150,13 @@ export function SkyInspector({
   const [lonInput, setLonInput] = useState(observer.lon.toFixed(4));
   const [coordError, setCoordError] = useState<string | null>(null);
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const detailScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (selectedTarget && detailScrollRef.current) {
+      detailScrollRef.current.scrollTop = 0;
+    }
+  }, [selectedTarget?.id]);
 
   const handleApplyManual = (e: React.FormEvent) => {
     e.preventDefault();
@@ -165,9 +178,11 @@ export function SkyInspector({
   const satLabel =
     feedStatus.satSource === 'celestrak'
       ? `CelesTrak SGP4 (${feedStatus.satCount})`
-      : feedStatus.satSource === 'catalog'
-        ? `NORAD Catalog SGP4 (${feedStatus.satCount})`
-        : 'Loading orbits...';
+      : feedStatus.satSource === 'tle-api'
+        ? `NORAD TLE Live (${feedStatus.satCount})`
+        : feedStatus.satSource === 'catalog'
+          ? `NORAD Catalog SGP4 (${feedStatus.satCount})`
+          : 'Loading orbits...';
 
   const adsbLabel =
     feedStatus.adsbSource === 'adsb.lol'
@@ -180,10 +195,16 @@ export function SkyInspector({
             ? 'Scanning airspace...'
             : 'ADS-B offline';
 
+  const isExpandedDetail = Boolean(selectedTarget && detailsExpanded);
+
   return (
     <aside
       aria-label="Overhead sky telemetry and details"
-      className="w-full lg:w-[400px] xl:w-[420px] h-[55dvh] lg:h-full shrink-0 flex flex-col bg-[#0B0F19] border-t lg:border-t-0 lg:border-l border-slate-800/90 overflow-hidden"
+      className={`w-full shrink-0 flex flex-col bg-[#0B0F19] border-t lg:border-t-0 lg:border-l border-slate-800/90 overflow-hidden transition-[height,width] duration-200 ${
+        isExpandedDetail
+          ? 'h-[62dvh] lg:h-full lg:w-[450px] xl:w-[490px]'
+          : 'h-[55dvh] lg:h-full lg:w-[400px] xl:w-[420px]'
+      }`}
     >
       {/* Observer Location Header Strip */}
       <div className="px-4 py-3 border-b border-slate-800/90 bg-[#0E1422]">
@@ -306,7 +327,7 @@ export function SkyInspector({
 
       {/* Selected Target Detail View OR Overhead List */}
       {selectedTarget ? (
-        <div className="flex-1 overflow-y-auto sky-scroll p-4 space-y-4">
+        <div ref={detailScrollRef} className="flex-1 overflow-y-auto sky-scroll p-4 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
@@ -317,14 +338,28 @@ export function SkyInspector({
               <span>All Targets</span>
             </button>
 
-            <button
-              type="button"
-              onClick={onTrackSelectedOnGlobe}
-              className="min-h-[36px] px-3 py-1 text-xs font-medium bg-cyan-500 text-slate-950 hover:bg-cyan-400 rounded-md flex items-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <Crosshair className="w-3.5 h-3.5" />
-              <span>Track on Globe</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onToggleDetailsExpanded}
+                aria-expanded={detailsExpanded}
+                aria-label={detailsExpanded ? 'Compact details' : 'Expand details'}
+                title={detailsExpanded ? 'Compact details panel' : 'Expand details panel'}
+                className="min-h-[36px] px-2.5 py-1 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/70 border border-slate-700/80 rounded-md flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                {detailsExpanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                <span>{detailsExpanded ? 'Compact' : 'Expand'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onTrackSelectedOnGlobe}
+                className="min-h-[36px] px-3 py-1 text-xs font-medium bg-cyan-500 text-slate-950 hover:bg-cyan-400 rounded-md flex items-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>Track on Globe</span>
+              </button>
+            </div>
           </div>
 
           {/* Target Image Card (shown when photo available from Wikimedia / Planespotters / Airport-Data) */}
@@ -335,7 +370,7 @@ export function SkyInspector({
                 alt={selectedMedia.imageAlt}
                 loading="lazy"
                 onError={() => setFailedImageUrl(selectedMedia.imageUrl)}
-                className="w-full h-36 object-cover"
+                className="w-full h-32 sm:h-36 object-cover"
               />
               <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-[#07090E]/95 via-[#07090E]/70 to-transparent flex items-center justify-between gap-2 text-[10px] text-slate-300">
                 <span className="truncate">{selectedMedia.attribution || selectedMedia.imageAlt}</span>

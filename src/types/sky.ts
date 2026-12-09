@@ -36,6 +36,8 @@ export interface OmmRecord {
   MEAN_MOTION_DOT: number;
   MEAN_MOTION_DDOT: number;
   CATEGORY?: string;
+  TLE_LINE1?: string;
+  TLE_LINE2?: string;
 }
 
 export interface SatelliteState {
@@ -107,7 +109,7 @@ export interface PassPrediction {
 }
 
 export interface FeedStatus {
-  satSource: 'celestrak' | 'catalog' | 'loading';
+  satSource: 'celestrak' | 'tle-api' | 'catalog' | 'loading';
   satCount: number;
   satUpdatedAt: number | null;
   adsbSource: 'adsb.lol' | 'adsb.fi' | 'opensky' | 'sample' | 'unavailable' | 'loading';
