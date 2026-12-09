@@ -1,0 +1,312 @@
+import express from 'express';
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+import { FALLBACK_OMM_CATALOG } from './src/data/fallbackSatellites.ts';
+import type { OmmRecord, RawAircraftRecord, TargetMediaInfo } from './src/types/sky.ts';
+import {
+  computeBoundingBox,
+  mergeCelesTrakGroups,
+  normalizeAdsbLolRecords,
+  normalizeOpenSkyStates,
+} from './src/utils/feedNormalizers.ts';
+import {
+  buildAircraftMediaInfo,
+  isLikelyFlightCallsign,
+  type AdsbdbAircraftResponse,
+  type AdsbdbRouteResponse,
+  type PlanespottersResponse,
+} from './src/utils/mediaParsers.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+interface SatCacheEntry {
+  source: 'celestrak' | 'catalog';
+  fetchedAt: number;
+  satellites: OmmRecord[];
+}
+
+let satCache: SatCacheEntry | null = null;
+const SAT_CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function fetchWithTimeout(url: string, timeoutMs = 6000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'OverHead/1.0 (Open-Source Sky Visualizer)',
+        Accept: 'application/json',
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadSatellites(): Promise<SatCacheEntry> {
+  const now = Date.now();
+  if (satCache && now - satCache.fetchedAt < SAT_CACHE_TTL_MS) {
+    return satCache;
+  }
+
+  try {
+    const [stationsRes, gpsRes, weatherRes, visualRes] = await Promise.allSettled([
+      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=stations&FORMAT=json', 5500),
+      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=gps-ops&FORMAT=json', 5500),
+      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=weather&FORMAT=json', 5500),
+      fetchWithTimeout('https://celestrak.org/NORAD/elements/gp.php?GROUP=visual&FORMAT=json', 5500),
+    ]);
+
+    const readRows = async (res: PromiseSettledResult<Response>): Promise<OmmRecord[] | null> => {
+      if (res.status !== 'fulfilled' || !res.value.ok) return null;
+      const data = (await res.value.json()) as OmmRecord[];
+      return Array.isArray(data) ? data : null;
+    };
+
+    const [stationsRows, gpsRows, weatherRows, visualRows] = await Promise.all([
+      readRows(stationsRes),
+      readRows(gpsRes),
+      readRows(weatherRes),
+      readRows(visualRes),
+    ]);
+
+    const satellites = mergeCelesTrakGroups(
+      [
+        { rows: stationsRows, defaultCategory: 'Space Station', limit: 40 },
+        { rows: gpsRows, defaultCategory: 'Navigation', limit: 40 },
+        { rows: weatherRows, defaultCategory: 'Weather', limit: 40 },
+        { rows: visualRows, limit: 100 },
+      ],
+      FALLBACK_OMM_CATALOG,
+      240,
+    );
+
+    if (satellites) {
+      satCache = { source: 'celestrak', fetchedAt: now, satellites };
+      return satCache;
+    }
+  } catch {
+    // Fall back to curated NORAD OMM catalog below
+  }
+
+  satCache = {
+    source: 'catalog',
+    fetchedAt: now,
+    satellites: FALLBACK_OMM_CATALOG,
+  };
+  return satCache;
+}
+
+interface AdsbCacheEntry {
+  source: 'adsb.lol' | 'adsb.fi' | 'opensky';
+  fetchedAt: number;
+  aircraft: RawAircraftRecord[];
+}
+
+const adsbCache = new Map<string, AdsbCacheEntry>();
+const ADSB_CACHE_TTL_MS = 10 * 1000;
+
+async function fetchAdsbFromAdsbLol(lat: number, lon: number, distNm: number): Promise<RawAircraftRecord[]> {
+  const url = `https://api.adsb.lol/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${Math.round(distNm)}`;
+  const res = await fetchWithTimeout(url, 6500);
+  if (!res.ok) {
+    throw new Error(`adsb.lol HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return normalizeAdsbLolRecords(data, 160);
+}
+
+async function fetchAdsbFromAdsbFi(lat: number, lon: number, distNm: number): Promise<RawAircraftRecord[]> {
+  const url = `https://opendata.adsb.fi/api/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${Math.round(distNm)}`;
+  const res = await fetchWithTimeout(url, 6500);
+  if (!res.ok) {
+    throw new Error(`adsb.fi HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return normalizeAdsbLolRecords(data, 160);
+}
+
+async function fetchAdsbFromOpenSky(lat: number, lon: number, distNm: number): Promise<RawAircraftRecord[]> {
+  const { lamin, lamax, lomin, lomax } = computeBoundingBox(lat, lon, distNm);
+  const url = `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
+  const res = await fetchWithTimeout(url, 6500);
+  if (!res.ok) {
+    throw new Error(`OpenSky HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return normalizeOpenSkyStates(data, 160);
+}
+
+interface MediaCacheEntry {
+  fetchedAt: number;
+  data: TargetMediaInfo;
+}
+
+const aircraftMediaCache = new Map<string, MediaCacheEntry>();
+const MEDIA_CACHE_TTL_MS = 15 * 60 * 1000;
+
+async function fetchJsonOrNull<T>(url: string, timeoutMs = 4500): Promise<T | null> {
+  try {
+    const res = await fetchWithTimeout(url, timeoutMs);
+    if (!res.ok) return null;
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function startServer() {
+  const app = express();
+  const httpServer = http.createServer(app);
+  app.use(express.json());
+
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, timestamp: Date.now() });
+  });
+
+  app.get('/api/satellites', async (_req, res) => {
+    const result = await loadSatellites();
+    res.json(result);
+  });
+
+  app.get('/api/adsb', async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    const distRaw = Number(req.query.dist ?? 150);
+    const dist = Number.isFinite(distRaw) ? Math.min(250, Math.max(25, distRaw)) : 150;
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || lat < -90 || lat > 90 || lon < -180 || lon > 180) {
+      res.status(400).json({ error: 'Valid lat and lon query parameters are required.' });
+      return;
+    }
+
+    const cacheKey = `${lat.toFixed(1)},${lon.toFixed(1)},${Math.round(dist / 10) * 10}`;
+    const cached = adsbCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < ADSB_CACHE_TTL_MS) {
+      res.json(cached);
+      return;
+    }
+
+    try {
+      const aircraft = await fetchAdsbFromAdsbLol(lat, lon, dist);
+      const entry: AdsbCacheEntry = { source: 'adsb.lol', fetchedAt: Date.now(), aircraft };
+      adsbCache.set(cacheKey, entry);
+      res.json(entry);
+      return;
+    } catch (adsbLolErr) {
+      try {
+        const aircraft = await fetchAdsbFromAdsbFi(lat, lon, dist);
+        const entry: AdsbCacheEntry = { source: 'adsb.fi', fetchedAt: Date.now(), aircraft };
+        adsbCache.set(cacheKey, entry);
+        res.json(entry);
+        return;
+      } catch {
+        try {
+          const aircraft = await fetchAdsbFromOpenSky(lat, lon, dist);
+          const entry: AdsbCacheEntry = { source: 'opensky', fetchedAt: Date.now(), aircraft };
+          adsbCache.set(cacheKey, entry);
+          res.json(entry);
+          return;
+        } catch (openSkyErr) {
+          const message =
+            adsbLolErr instanceof Error ? adsbLolErr.message : String(openSkyErr ?? 'Live ADS-B feed unavailable');
+          res.json({
+            source: 'unavailable',
+            fetchedAt: Date.now(),
+            aircraft: [],
+            error: message,
+          });
+        }
+      }
+    }
+  });
+
+  app.get('/api/aircraft-media', async (req, res) => {
+    const cleanHex = String(req.query.hex ?? '').trim().toUpperCase();
+    const cleanCall = String(req.query.callsign ?? '').trim().toUpperCase();
+
+    if (!/^[0-9A-F]{4,8}$/.test(cleanHex)) {
+      res.status(400).json({ error: 'Valid ICAO hex parameter is required.' });
+      return;
+    }
+    if (cleanCall && !/^[0-9A-Z\-]{2,12}$/.test(cleanCall)) {
+      res.status(400).json({ error: 'Invalid callsign parameter.' });
+      return;
+    }
+
+    const cacheKey = `${cleanHex}:${cleanCall}`;
+    const cached = aircraftMediaCache.get(cacheKey);
+    if (cached && Date.now() - cached.fetchedAt < MEDIA_CACHE_TTL_MS) {
+      res.json(cached.data);
+      return;
+    }
+
+    const wantRoute = isLikelyFlightCallsign(cleanCall, cleanHex);
+    const [psData, adsbAircraftData, adsbRouteData] = await Promise.all([
+      fetchJsonOrNull<PlanespottersResponse>(
+        `https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(cleanHex)}`,
+      ),
+      fetchJsonOrNull<AdsbdbAircraftResponse>(
+        `https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(cleanHex)}`,
+      ),
+      wantRoute
+        ? fetchJsonOrNull<AdsbdbRouteResponse>(
+            `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cleanCall)}`,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    const info = buildAircraftMediaInfo({
+      cleanHex,
+      cleanCall,
+      psData,
+      adsbAircraftData,
+      adsbRouteData,
+    });
+
+    if (aircraftMediaCache.size >= 250) {
+      const oldestKey = aircraftMediaCache.keys().next().value;
+      if (oldestKey) aircraftMediaCache.delete(oldestKey);
+    }
+    aircraftMediaCache.set(cacheKey, { fetchedAt: Date.now(), data: info });
+    res.json(info);
+  });
+
+  if (IS_PROD) {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  } else {
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: { server: httpServer },
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`OverHead server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();

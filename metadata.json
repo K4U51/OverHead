@@ -1,0 +1,6 @@
+{
+  "name": "OverHead",
+  "description": "Real-time 3D globe visualizing open-source satellites and live ADS-B aircraft overhead using local GPS.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": []
+}
