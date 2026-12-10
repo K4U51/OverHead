@@ -1,5 +1,5 @@
 import { FALLBACK_OMM_CATALOG } from '../data/fallbackSatellites';
-import type { FeedStatus, OmmRecord, RawAircraftRecord } from '../types/sky';
+import type { AdsbFeedSource, OmmRecord, RawAircraftRecord, SatFeedSource } from '../types/sky';
 import {
   computeBoundingBox,
   mergeCelesTrakGroups,
@@ -9,13 +9,13 @@ import {
 } from '../utils/feedNormalizers';
 
 export interface SatelliteFeedResponse {
-  source: FeedStatus['satSource'];
+  source: SatFeedSource;
   fetchedAt: number;
   satellites: OmmRecord[];
 }
 
 export interface AdsbFeedResponse {
-  source: Exclude<FeedStatus['adsbSource'], 'loading'>;
+  source: Exclude<AdsbFeedSource, 'loading'>;
   fetchedAt: number;
   aircraft: RawAircraftRecord[];
   error?: string;
@@ -33,14 +33,21 @@ let satCache: SatelliteFeedResponse | null = null;
 let celestrakBlockedUntil = 0;
 const adsbCache = new Map<string, AdsbFeedResponse>();
 
-function buildApiUrl(path: string): string {
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+function buildApiUrl(routePath: string): string {
+  const cleanPath = routePath.startsWith('/') ? routePath : `/${routePath}`;
   return API_BASE ? `${API_BASE}${cleanPath}` : cleanPath;
+}
+
+function shouldTryBackendApi(): boolean {
+  if (API_BASE) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1';
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 6500): Promise<Response> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, {
       signal: controller.signal,
@@ -49,8 +56,12 @@ async function fetchWithTimeout(url: string, timeoutMs = 6500): Promise<Response
       },
     });
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
+}
+
+async function sleepMs(ms: number): Promise<void> {
+  await new Promise((resolve) => globalThis.setTimeout(resolve, ms));
 }
 
 async function fetchTleBatch(url: string, catHint?: string): Promise<OmmRecord[] | null> {
@@ -65,10 +76,10 @@ async function fetchTleBatch(url: string, catHint?: string): Promise<OmmRecord[]
         return null;
       }
     } catch {
-      // Retry once on transient error
+      // Retry once on transient timeout/network error
     }
     if (attempt === 0) {
-      await new Promise((r) => window.setTimeout(r, 250));
+      await sleepMs(250);
     }
   }
   return null;
@@ -80,7 +91,7 @@ async function loadSatellitesFromTleMirror(): Promise<OmmRecord[] | null> {
     fetchTleBatch('https://tle.ivanstanojevic.me/api/tle/?search=GPS&page-size=50', 'Navigation'),
   ]);
 
-  await new Promise((r) => window.setTimeout(r, 120));
+  await sleepMs(120);
 
   const [p2, starlink] = await Promise.all([
     fetchTleBatch('https://tle.ivanstanojevic.me/api/tle/?page=2&page-size=100&sort=popularity&sort-dir=desc'),
@@ -165,7 +176,7 @@ async function loadSatellitesDirect(): Promise<SatelliteFeedResponse> {
       return satCache;
     }
   } catch {
-    // Fall back to bundled catalog
+    // Fall back to bundled OMM catalog
   }
 
   satCache = {
@@ -177,8 +188,7 @@ async function loadSatellitesDirect(): Promise<SatelliteFeedResponse> {
 }
 
 export async function fetchSatellitesClient(): Promise<SatelliteFeedResponse> {
-  // On static GitHub Pages without VITE_API_BASE, skip /api/satellites and fetch directly
-  if (API_BASE || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+  if (shouldTryBackendApi()) {
     try {
       const res = await fetchWithTimeout(buildApiUrl('/api/satellites'), 6500);
       if (res.ok) {
@@ -188,7 +198,7 @@ export async function fetchSatellitesClient(): Promise<SatelliteFeedResponse> {
         }
       }
     } catch {
-      // Fall through to direct client fetch
+      // Fall through to direct browser fetch
     }
   }
 
@@ -260,7 +270,7 @@ async function loadAdsbDirect(lat: number, lon: number, distNm: number): Promise
 }
 
 export async function fetchAdsbClient(lat: number, lon: number, distNm = 150): Promise<AdsbFeedResponse> {
-  if (API_BASE || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+  if (shouldTryBackendApi()) {
     try {
       const params = new URLSearchParams({
         lat: String(lat),
