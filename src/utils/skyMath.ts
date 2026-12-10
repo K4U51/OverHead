@@ -17,6 +17,14 @@ const WGS84_E2 = 6.69437999014e-3;
 
 export const OVERHEAD_ELEVATION_MASK_DEG = 5;
 
+function normalizeLongitudeDeg(lonDeg: number): number {
+  return (((lonDeg + 180) % 360) + 360) % 360 - 180;
+}
+
+function clampLatitudeDeg(latDeg: number): number {
+  return Math.max(-90, Math.min(90, latDeg));
+}
+
 /**
  * Converts geodetic lat/lon (degrees) and visual altitude radius offset to Three.js XYZ coordinates.
  * Matches Three.js SphereGeometry equirectangular UV mapping:
@@ -31,8 +39,10 @@ export function latLonRadiusToVec3(
   lonDeg: number,
   radius: number,
 ): [number, number, number] {
-  const phi = (lonDeg + 180) * DEG2RAD;
-  const theta = (90 - latDeg) * DEG2RAD;
+  const safeLat = clampLatitudeDeg(latDeg);
+  const safeLon = normalizeLongitudeDeg(lonDeg);
+  const phi = (safeLon + 180) * DEG2RAD;
+  const theta = (90 - safeLat) * DEG2RAD;
   const sinTheta = Math.sin(theta);
 
   const x = -radius * Math.cos(phi) * sinTheta;
@@ -43,8 +53,7 @@ export function latLonRadiusToVec3(
 
 /**
  * Maps real physical altitude (km) to a clear, legible 3D altitude above globeRadius = 1.0.
- * Aircraft (0-15 km) sit cleanly just above surface; LEO (200-2000 km) sit in inner shell;
- * MEO/GEO (2000-36000 km) are log-compressed so they remain inspectable alongside Earth.
+ * Aircraft (0-20 km) sit cleanly just above surface; LEO/MEO/GEO are log-compressed.
  */
 export function altKmToGlobeRadius(altKm: number, kind: 'satellite' | 'aircraft', globeRadius = 1): number {
   if (kind === 'aircraft') {
@@ -52,14 +61,13 @@ export function altKmToGlobeRadius(altKm: number, kind: 'satellite' | 'aircraft'
     return globeRadius + 0.01 + (clamped / 20) * 0.028;
   }
   const safeAlt = Math.max(120, altKm);
-  // Smooth log compression: 400km -> ~1.12, 1200km -> ~1.22, 20200km -> ~1.58, 35786km -> ~1.67
   const offset = 0.065 + Math.log10(1 + safeAlt / 140) * 0.25;
   return globeRadius + offset;
 }
 
 export function geodeticToEcefKm(latDeg: number, lonDeg: number, altKm: number): [number, number, number] {
-  const lat = latDeg * DEG2RAD;
-  const lon = lonDeg * DEG2RAD;
+  const lat = clampLatitudeDeg(latDeg) * DEG2RAD;
+  const lon = normalizeLongitudeDeg(lonDeg) * DEG2RAD;
   const sinLat = Math.sin(lat);
   const cosLat = Math.cos(lat);
   const N = WGS84_A_KM / Math.sqrt(1 - WGS84_E2 * sinLat * sinLat);
@@ -94,14 +102,13 @@ export function computeLookAnglesFromGeodetic(
   const dy = ty - oy;
   const dz = tz - oz;
 
-  const lat = obsLatDeg * DEG2RAD;
-  const lon = obsLonDeg * DEG2RAD;
+  const lat = clampLatitudeDeg(obsLatDeg) * DEG2RAD;
+  const lon = normalizeLongitudeDeg(obsLonDeg) * DEG2RAD;
   const sinLat = Math.sin(lat);
   const cosLat = Math.cos(lat);
   const sinLon = Math.sin(lon);
   const cosLon = Math.cos(lon);
 
-  // ECEF -> ENU rotation
   const east = -sinLon * dx + cosLon * dy;
   const north = -sinLat * cosLon * dx - sinLat * sinLon * dy + cosLat * dz;
   const up = cosLat * cosLon * dx + cosLat * sinLon * dy + sinLat * dz;
@@ -135,6 +142,8 @@ export function enrichAircraftState(
 
   return {
     ...raw,
+    lat: clampLatitudeDeg(raw.lat),
+    lon: normalizeLongitudeDeg(raw.lon),
     id: `adsb-${raw.hex}`,
     kind: 'aircraft',
     altKm,
@@ -178,7 +187,7 @@ export function propagateSatelliteState(
   const gmst = satellite.gstime(date);
   const geodetic = satellite.eciToGeodetic(pv.position, gmst);
   const lat = satellite.degreesLat(geodetic.latitude);
-  const lon = satellite.degreesLong(geodetic.longitude);
+  const lon = normalizeLongitudeDeg(satellite.degreesLong(geodetic.longitude));
   const altKm = geodetic.height;
 
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(altKm)) {
@@ -186,8 +195,8 @@ export function propagateSatelliteState(
   }
 
   const observerGd = {
-    longitude: satellite.degreesToRadians(observer.lon),
-    latitude: satellite.degreesToRadians(observer.lat),
+    longitude: satellite.degreesToRadians(normalizeLongitudeDeg(observer.lon)),
+    latitude: satellite.degreesToRadians(clampLatitudeDeg(observer.lat)),
     height: observer.altMeters / 1000,
   };
 
@@ -231,13 +240,14 @@ export function computeSatelliteTrack(
   centerDate: Date,
   segments = 72,
 ): OrbitPoint[] {
+  const safeSegments = Math.max(1, Math.floor(segments));
   const periodMin = omm.MEAN_MOTION > 0 ? Math.min(240, 1440 / omm.MEAN_MOTION) : 95;
-  const halfSpanMs = (periodMin * 0.55) * 60 * 1000;
+  const halfSpanMs = periodMin * 0.55 * 60 * 1000;
   const startMs = centerDate.getTime() - halfSpanMs;
-  const stepMs = (halfSpanMs * 2) / segments;
+  const stepMs = (halfSpanMs * 2) / safeSegments;
   const points: OrbitPoint[] = [];
 
-  for (let i = 0; i <= segments; i++) {
+  for (let i = 0; i <= safeSegments; i++) {
     const t = startMs + i * stepMs;
     const d = new Date(t);
     const pv = satellite.propagate(satrec, d);
@@ -245,7 +255,7 @@ export function computeSatelliteTrack(
     const gmst = satellite.gstime(d);
     const geo = satellite.eciToGeodetic(pv.position, gmst);
     const lat = satellite.degreesLat(geo.latitude);
-    const lon = satellite.degreesLong(geo.longitude);
+    const lon = normalizeLongitudeDeg(satellite.degreesLong(geo.longitude));
     const altKm = geo.height;
     if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(altKm)) {
       points.push({ lat, lon, altKm, timestampMs: t });
@@ -262,13 +272,13 @@ export function predictNextPass(
   horizonHours = 18,
 ): PassPrediction | null {
   const observerGd = {
-    longitude: satellite.degreesToRadians(observer.lon),
-    latitude: satellite.degreesToRadians(observer.lat),
+    longitude: satellite.degreesToRadians(normalizeLongitudeDeg(observer.lon)),
+    latitude: satellite.degreesToRadians(clampLatitudeDeg(observer.lat)),
     height: observer.altMeters / 1000,
   };
 
   const stepMs = 30 * 1000;
-  const totalSteps = Math.floor((horizonHours * 3600 * 1000) / stepMs);
+  const totalSteps = Math.max(1, Math.floor((horizonHours * 3600 * 1000) / stepMs));
   const startMs = fromDate.getTime();
 
   let inPass = false;
@@ -353,7 +363,7 @@ export function getSunDirectionVec3(date: Date): [number, number, number] {
   const sunEcf = satellite.eciToEcf(sun.rsun, gmst);
   const sunGeo = satellite.eciToGeodetic(sun.rsun, gmst);
   const sunLat = satellite.degreesLat(sunGeo.latitude);
-  const sunLon = satellite.degreesLong(sunGeo.longitude);
+  const sunLon = normalizeLongitudeDeg(satellite.degreesLong(sunGeo.longitude));
   if (!Number.isFinite(sunLat) || !Number.isFinite(sunLon) || !Number.isFinite(sunEcf.x)) {
     return [1, 0.25, 0.5];
   }
@@ -397,10 +407,11 @@ export function interpolateGreatCircle(
   startMs = 0,
   endMs = 0,
 ): OrbitPoint[] {
-  const lat1 = lat1Deg * DEG2RAD;
-  const lon1 = lon1Deg * DEG2RAD;
-  const lat2 = lat2Deg * DEG2RAD;
-  const lon2 = lon2Deg * DEG2RAD;
+  const safeSegments = Math.max(1, Math.floor(segments));
+  const lat1 = clampLatitudeDeg(lat1Deg) * DEG2RAD;
+  const lon1 = normalizeLongitudeDeg(lon1Deg) * DEG2RAD;
+  const lat2 = clampLatitudeDeg(lat2Deg) * DEG2RAD;
+  const lon2 = normalizeLongitudeDeg(lon2Deg) * DEG2RAD;
 
   const x1 = Math.cos(lat1) * Math.cos(lon1);
   const y1 = Math.cos(lat1) * Math.sin(lon1);
@@ -414,8 +425,8 @@ export function interpolateGreatCircle(
   const omega = Math.acos(dot);
   const points: OrbitPoint[] = [];
 
-  for (let i = 0; i <= segments; i++) {
-    const t = i / segments;
+  for (let i = 0; i <= safeSegments; i++) {
+    const t = i / safeSegments;
     let x: number;
     let y: number;
     let z: number;
@@ -435,8 +446,7 @@ export function interpolateGreatCircle(
 
     const rLen = Math.sqrt(x * x + y * y + z * z) || 1;
     const lat = Math.asin(Math.max(-1, Math.min(1, z / rLen))) * RAD2DEG;
-    const lon = Math.atan2(y, x) * RAD2DEG;
-    // Slight cruise altitude profile for origin->aircraft or aircraft->destination arcs
+    const lon = normalizeLongitudeDeg(Math.atan2(y, x) * RAD2DEG);
     const altKm = altKmStart + (altKmEnd - altKmStart) * t;
     points.push({
       lat,
@@ -467,8 +477,8 @@ export function projectBacktrackPoint(
   distanceKm: number,
 ): { lat: number; lon: number } {
   const reverseBearingRad = (((trackDeg + 180) % 360) * Math.PI) / 180;
-  const lat1 = latDeg * DEG2RAD;
-  const lon1 = lonDeg * DEG2RAD;
+  const lat1 = clampLatitudeDeg(latDeg) * DEG2RAD;
+  const lon1 = normalizeLongitudeDeg(lonDeg) * DEG2RAD;
   const angularDist = distanceKm / EARTH_RADIUS_KM;
 
   const sinLat2 =
@@ -481,7 +491,7 @@ export function projectBacktrackPoint(
 
   return {
     lat: lat2 * RAD2DEG,
-    lon: (((lon2 * RAD2DEG) + 540) % 360) - 180,
+    lon: normalizeLongitudeDeg(lon2 * RAD2DEG),
   };
 }
 
@@ -531,4 +541,3 @@ export function mapSatelliteToWikiTopic(name: string, category: string): string 
   if (category === 'Communications') return 'Communications_satellite';
   return 'Artificial_satellite';
 }
-
