@@ -15,14 +15,21 @@ const API_BASE = String(import.meta.env.VITE_API_BASE ?? '')
 const MEDIA_CACHE_TTL_MS = 15 * 60 * 1000;
 const mediaCache = new Map<string, { fetchedAt: number; data: TargetMediaInfo }>();
 
-function buildApiUrl(path: string): string {
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+function buildApiUrl(routePath: string): string {
+  const cleanPath = routePath.startsWith('/') ? routePath : `/${routePath}`;
   return API_BASE ? `${API_BASE}${cleanPath}` : cleanPath;
+}
+
+function shouldTryBackendApi(): boolean {
+  if (API_BASE) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1';
 }
 
 async function fetchJsonOrNull<T>(url: string, timeoutMs = 4500): Promise<T | null> {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
@@ -33,7 +40,7 @@ async function fetchJsonOrNull<T>(url: string, timeoutMs = 4500): Promise<T | nu
   } catch {
     return null;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -66,7 +73,7 @@ export async function fetchAircraftMediaAndRoute(
     return cached.data;
   }
 
-  if (API_BASE || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+  if (shouldTryBackendApi()) {
     try {
       const params = new URLSearchParams({ hex: cleanHex });
       if (cleanCall) params.set('callsign', cleanCall);
