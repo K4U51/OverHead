@@ -5,6 +5,7 @@ import { mergeCelesTrakGroups, normalizeTleApiRecords } from '../utils/feedNorma
 const API_BASE = (import.meta.env.VITE_API_BASE ?? '').trim().replace(/\/+$/, '');
 const SAT_STORAGE_KEY = 'overhead:sat-cache:v1';
 const SAT_STORAGE_TTL_MS = 60 * 60 * 1000;
+const ADSB_STORAGE_TTL_MS = 12 * 1000;
 
 export function apiUrl(path: string): string {
   if (API_BASE) {
@@ -269,20 +270,34 @@ export interface AdsbFeedResult {
   error?: string;
 }
 
+const adsbMemoryCache = new Map<string, { expiresAt: number; result: AdsbFeedResult }>();
+
 export async function fetchAdsbClient(lat: number, lon: number, distNm = 160): Promise<AdsbFeedResult> {
+  const clampedDist = Math.min(250, Math.max(1, Math.round(distNm)));
+  const cacheKey = `${lat.toFixed(2)}:${lon.toFixed(2)}:${clampedDist}`;
+  const now = Date.now();
+  const cached = adsbMemoryCache.get(cacheKey);
+  if (cached && cached.expiresAt > now) {
+    return cached.result;
+  }
+
   const hasBackend = await detectApiBackend();
 
   if (hasBackend) {
     try {
-      const url = apiUrl(`/api/adsb?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&dist=${Math.round(distNm)}`);
+      const url = apiUrl(`/api/adsb?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}&dist=${clampedDist}`);
       const data = (await fetchJsonWithTimeout(url, 11000)) as AdsbFeedResult;
       if (data && Array.isArray(data.aircraft)) {
-        return {
+        const result: AdsbFeedResult = {
           source: data.source ?? 'unavailable',
           fetchedAt: data.fetchedAt ?? Date.now(),
           aircraft: data.aircraft,
           error: data.error,
         };
+        if (result.source !== 'unavailable') {
+          adsbMemoryCache.set(cacheKey, { expiresAt: Date.now() + ADSB_STORAGE_TTL_MS, result });
+        }
+        return result;
       }
     } catch (err) {
       return {
@@ -294,10 +309,44 @@ export async function fetchAdsbClient(lat: number, lon: number, distNm = 160): P
     }
   }
 
+  // Free direct browser fallback for static GitHub Pages (no proxy/worker required)
+  const providers: Array<{ source: 'adsb.lol' | 'adsb.fi'; url: string }> = [
+    {
+      source: 'adsb.lol',
+      url: `https://api.adsb.lol/v2/point/${lat.toFixed(4)}/${lon.toFixed(4)}/${clampedDist}`,
+    },
+    {
+      source: 'adsb.fi',
+      url: `https://api.airplanes.live/v2/point/${lat.toFixed(4)}/${lon.toFixed(4)}/${clampedDist}`,
+    },
+  ];
+
+  let lastError = 'Live ADS-B feed unavailable';
+  for (const provider of providers) {
+    try {
+      const json = (await fetchJsonWithTimeout(provider.url, 9500)) as {
+        ac?: RawAircraftRecord[];
+        aircraft?: RawAircraftRecord[];
+      };
+      const rows = Array.isArray(json?.ac) ? json.ac : Array.isArray(json?.aircraft) ? json.aircraft : null;
+      if (rows) {
+        const result: AdsbFeedResult = {
+          source: provider.source,
+          fetchedAt: Date.now(),
+          aircraft: rows,
+        };
+        adsbMemoryCache.set(cacheKey, { expiresAt: Date.now() + ADSB_STORAGE_TTL_MS, result });
+        return result;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message : lastError;
+    }
+  }
+
   return {
     source: 'unavailable',
     fetchedAt: Date.now(),
     aircraft: [],
-    error: 'Static GitHub Pages hosting cannot bypass ADS-B CORS; set VITE_API_BASE to enable live aircraft.',
+    error: lastError,
   };
 }
