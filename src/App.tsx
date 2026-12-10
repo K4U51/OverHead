@@ -469,12 +469,13 @@ export default function App() {
     if (!selectedTarget || selectedTarget.kind !== 'aircraft') {
       return null;
     }
+    const sampleMs = flightBucket * 5000;
     const recorded = flightTrailsRef.current.get(selectedTarget.id) ?? [];
     const currentPoint: OrbitPoint = {
       lat: selectedTarget.lat,
       lon: selectedTarget.lon,
       altKm: selectedTarget.altKm,
-      timestampMs: nowMs,
+      timestampMs: sampleMs,
     };
     const observedTrail = [...recorded, currentPoint];
     const observedDistanceKm = computePathDistanceKm(observedTrail);
@@ -563,7 +564,7 @@ export default function App() {
       routeTotalKm: null,
       isEstimatedBacktrack: true,
     };
-  }, [selectedTargetId, selectedTarget, selectedMedia, trailsVersion, flightBucket, nowMs]);
+  }, [selectedTargetId, selectedTarget, selectedMedia, trailsVersion, flightBucket]);
 
   const handleCameraPresetChange = useCallback((preset: CameraPreset) => {
     setCameraPreset(preset);
