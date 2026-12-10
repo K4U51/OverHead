@@ -443,7 +443,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [selectedTargetId]);
+  }, [selectedTargetId, selectedTarget]);
 
   const trackEpochBucket = Math.floor(nowMs / 30000);
   const { selectedTrack, selectedPass } = useMemo<{
@@ -462,7 +462,7 @@ export default function App() {
       selectedTrack: computeSatelliteTrack(bundle.satrec, bundle.omm, refDate, 72),
       selectedPass: predictNextPass(bundle.satrec, observer, refDate, 5, 18),
     };
-  }, [selectedTargetId, satBundles, observer, trackEpochBucket]);
+  }, [selectedTargetId, selectedTarget, satBundles, observer, trackEpochBucket]);
 
   const flightBucket = Math.floor(nowMs / 5000);
   const selectedFlightViz: FlightVisualizationData | null = useMemo(() => {
@@ -563,7 +563,7 @@ export default function App() {
       routeTotalKm: null,
       isEstimatedBacktrack: true,
     };
-  }, [selectedTargetId, selectedMedia, trailsVersion, flightBucket, nowMs]);
+  }, [selectedTargetId, selectedTarget, selectedMedia, trailsVersion, flightBucket, nowMs]);
 
   const handleCameraPresetChange = useCallback((preset: CameraPreset) => {
     setCameraPreset(preset);
