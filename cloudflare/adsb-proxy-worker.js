@@ -64,6 +64,14 @@ export default {
     }
 
     const url = new URL(request.url);
+    if (url.pathname === '/' || url.pathname === '') {
+      return jsonResponse({
+        ok: true,
+        service: 'OverHead ADS-B Proxy',
+        endpoints: ['/api/health', '/api/adsb?lat=37.7749&lon=-122.4194&dist=160', '/api/aircraft-media'],
+      });
+    }
+
     if (url.pathname === '/api/health') {
       return jsonResponse({ ok: true, timestamp: Date.now() });
     }
