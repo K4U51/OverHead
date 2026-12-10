@@ -1007,4 +1007,345 @@ export function GlobeViewport({
         adsbInstanced.setMatrixAt(i, _mat4);
 
         if (isSel) {
-          _color.set
+          _color.setHex(0xfef08a);
+          selectedAcFound = true;
+          heroAcGroup.visible = true;
+          heroAcGroup.position.copy(_vecA);
+          heroAcGroup.quaternion.copy(_quat);
+          const heroScale = THREE.MathUtils.clamp(0.11 + camSurfaceDist * 0.75, 0.18, 0.9);
+          heroAcGroup.scale.setScalar(heroScale);
+          selectedTargetVec = _vecB.copy(_vecA);
+          const [gx, gy, gz] = latLonRadiusToVec3(ac.lat, ac.lon, GLOBE_RADIUS);
+          selectedGroundVec = _vecC.set(gx, gy, gz);
+        } else if (ac.isOverhead) {
+          _color.setHex(0xf59e0b);
+        } else {
+          _color.setHex(0xb45309);
+        }
+        adsbInstanced.setColorAt(i, _color);
+      }
+
+      if (!selectedAcFound) {
+        heroAcGroup.visible = false;
+      }
+
+      adsbInstanced.instanceMatrix.needsUpdate = true;
+      if (adsbInstanced.instanceColor) adsbInstanced.instanceColor.needsUpdate = true;
+
+      if (track !== lastTrackRef) {
+        lastTrackRef = track;
+        if (track.length >= 2) {
+          const pts = new Float32Array(track.length * 3);
+          for (let i = 0; i < track.length; i++) {
+            const pt = track[i];
+            const rr = altKmToGlobeRadius(pt.altKm, 'satellite', GLOBE_RADIUS);
+            const [tx, ty, tz] = latLonRadiusToVec3(pt.lat, pt.lon, rr);
+            pts[i * 3] = tx;
+            pts[i * 3 + 1] = ty;
+            pts[i * 3 + 2] = tz;
+          }
+          trackGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+          trackGeo.computeBoundingSphere();
+          trackLine.visible = true;
+        } else {
+          trackLine.visible = false;
+        }
+      }
+
+      if (flightViz !== lastFlightVizRef) {
+        lastFlightVizRef = flightViz;
+        if (flightViz && flightViz.traveledArc.length >= 2) {
+          const pts = new Float32Array(flightViz.traveledArc.length * 3);
+          for (let i = 0; i < flightViz.traveledArc.length; i++) {
+            const pt = flightViz.traveledArc[i];
+            const rr = altKmToGlobeRadius(pt.altKm, 'aircraft', GLOBE_RADIUS);
+            const [tx, ty, tz] = latLonRadiusToVec3(pt.lat, pt.lon, rr);
+            pts[i * 3] = tx;
+            pts[i * 3 + 1] = ty;
+            pts[i * 3 + 2] = tz;
+          }
+          flightTraveledGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+          flightTraveledGeo.computeBoundingSphere();
+          flightTraveledLine.visible = true;
+        } else {
+          flightTraveledLine.visible = false;
+        }
+
+        if (flightViz && flightViz.remainingArc.length >= 2) {
+          const pts = new Float32Array(flightViz.remainingArc.length * 3);
+          for (let i = 0; i < flightViz.remainingArc.length; i++) {
+            const pt = flightViz.remainingArc[i];
+            const rr = altKmToGlobeRadius(pt.altKm, 'aircraft', GLOBE_RADIUS);
+            const [tx, ty, tz] = latLonRadiusToVec3(pt.lat, pt.lon, rr);
+            pts[i * 3] = tx;
+            pts[i * 3 + 1] = ty;
+            pts[i * 3 + 2] = tz;
+          }
+          flightRemainGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+          flightRemainGeo.computeBoundingSphere();
+          flightRemainLine.computeLineDistances();
+          flightRemainLine.visible = true;
+        } else {
+          flightRemainLine.visible = false;
+        }
+
+        if (flightViz?.origin) {
+          const [ax, ay, az] = latLonRadiusToVec3(
+            flightViz.origin.lat,
+            flightViz.origin.lon,
+            GLOBE_RADIUS + 0.004,
+          );
+          originPinMesh.position.set(ax, ay, az);
+          _normal.set(ax, ay, az).normalize();
+          originPinMesh.quaternion.setFromUnitVectors(_up, _normal);
+          originPinMesh.visible = true;
+        } else {
+          originPinMesh.visible = false;
+        }
+
+        if (flightViz?.destination) {
+          const [dx, dy, dz] = latLonRadiusToVec3(
+            flightViz.destination.lat,
+            flightViz.destination.lon,
+            GLOBE_RADIUS + 0.004,
+          );
+          destPinMesh.position.set(dx, dy, dz);
+          _normal.set(dx, dy, dz).normalize();
+          destPinMesh.quaternion.setFromUnitVectors(_up, _normal);
+          destPinMesh.visible = true;
+        } else {
+          destPinMesh.visible = false;
+        }
+      }
+
+      if (selectedTargetVec && selectedGroundVec) {
+        const sAttr = sightGeo.attributes.position as THREE.BufferAttribute;
+        sAttr.setXYZ(0, ox, oy, oz);
+        sAttr.setXYZ(1, selectedTargetVec.x, selectedTargetVec.y, selectedTargetVec.z);
+        sAttr.needsUpdate = true;
+        sightLine.visible = true;
+
+        const gAttr = stemGeo.attributes.position as THREE.BufferAttribute;
+        gAttr.setXYZ(0, selectedGroundVec.x, selectedGroundVec.y, selectedGroundVec.z);
+        gAttr.setXYZ(1, selectedTargetVec.x, selectedTargetVec.y, selectedTargetVec.z);
+        gAttr.needsUpdate = true;
+        stemLine.visible = true;
+      } else {
+        sightLine.visible = false;
+        stemLine.visible = false;
+      }
+    }
+
+    function tick() {
+      if (disposed) return;
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - prevTime) / 1000);
+      prevTime = now;
+
+      updateSceneObjects(dt);
+      renderer.render(scene, camera);
+
+      if (isSoftwareGl) {
+        afterDraw(tick);
+      } else {
+        frameId = requestAnimationFrame(tick);
+      }
+    }
+
+    tick();
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      resizeObserver.disconnect();
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
+      canvas.removeEventListener('pointerup', onPointerUp);
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      controls.dispose();
+      disposeObject3DTree(observerGroup);
+      disposeObject3DTree(heroSatGroup);
+      disposeObject3DTree(heroAcGroup);
+      envTarget.dispose();
+      earthMap.dispose();
+      earthRough.dispose();
+      earthGeo.dispose();
+      earthMat.dispose();
+      atmosGeo.dispose();
+      atmosMat.dispose();
+      starGeo.dispose();
+      starMat.dispose();
+      satGeo.dispose();
+      satMat.dispose();
+      adsbGeo.dispose();
+      adsbMat.dispose();
+      trackGeo.dispose();
+      trackMat.dispose();
+      flightTraveledGeo.dispose();
+      flightTraveledMat.dispose();
+      flightRemainGeo.dispose();
+      flightRemainMat.dispose();
+      airportPinGeo.dispose();
+      originPinMat.dispose();
+      destPinMat.dispose();
+      sightGeo.dispose();
+      sightMat.dispose();
+      stemGeo.dispose();
+      stemMat.dispose();
+      renderer.dispose();
+      if (canvas.parentElement === container) {
+        container.removeChild(canvas);
+      }
+    };
+  }, []);
+
+  return (
+    <div className="relative w-full h-full bg-[#07090E] overflow-hidden select-none">
+      <div
+        ref={mountRef}
+        data-testid="globe-canvas-container"
+        className="w-full h-full cursor-grab active:cursor-grabbing"
+      />
+
+      {hoveredChip && (
+        <div
+          className="pointer-events-none absolute z-20 px-2.5 py-1.5 rounded-md bg-[#0B101B]/95 border border-slate-700/90 shadow-lg text-xs max-w-[230px]"
+          style={{
+            left: Math.min(Math.max(12, hoveredChip.x + 14), Math.max(12, hoveredChip.canvasW - 235)),
+            top: Math.min(Math.max(12, hoveredChip.y - 18), Math.max(12, hoveredChip.canvasH - 68)),
+          }}
+        >
+          <div
+            className={`font-semibold truncate ${
+              hoveredChip.kind === 'satellite' ? 'text-cyan-300' : 'text-amber-300'
+            }`}
+          >
+            {hoveredChip.label}
+          </div>
+          <div className="text-[10px] font-mono-tabular text-slate-300 truncate">{hoveredChip.sub}</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">Click to expand details</div>
+        </div>
+      )}
+
+      {contextLost && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#07090E]/90 text-slate-300 text-sm">
+          Restoring 3D graphics context...
+        </div>
+      )}
+
+      <div className="pointer-events-none absolute top-3 left-3.5 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-tabular text-slate-400">
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+          <span className="text-slate-300">You (GPS)</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-2 h-2 rotate-45 bg-cyan-400" aria-hidden="true" />
+          <span className="text-slate-300">Satellites</span>
+        </span>
+        <span className="flex items-center gap-1.5">
+          <span className="inline-block w-2 h-2 bg-amber-400" aria-hidden="true" />
+          <span className="text-slate-300">ADS-B Aircraft</span>
+        </span>
+      </div>
+
+      <div className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 max-w-[calc(100vw-16px)]">
+        <button
+          type="button"
+          onClick={() => setDockCollapsed((v) => !v)}
+          aria-expanded={!dockCollapsed}
+          aria-label={dockCollapsed ? 'Show Globe Controls' : 'Hide Globe Controls'}
+          className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-medium text-slate-400 hover:text-slate-100 bg-[#0B101B]/95 border border-slate-800 rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          {dockCollapsed ? <Eye className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> : <EyeOff className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
+          <span>{dockCollapsed ? 'Controls' : 'Hide Controls'}</span>
+        </button>
+
+        {!dockCollapsed && (
+          <div className="flex flex-nowrap items-center gap-0.5 sm:gap-1 p-1 bg-[#0B101B]/95 border border-slate-800 rounded-lg shadow-lg max-w-full overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => onCameraPresetChange('mysky')}
+              className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                cameraPreset === 'mysky'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                  : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
+              }`}
+            >
+              <LocateFixed className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span>My Sky</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onCameraPresetChange('zenith')}
+              className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                cameraPreset === 'zenith'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                  : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
+              }`}
+            >
+              <Compass className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span>Zenith</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onCameraPresetChange('global')}
+              className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                cameraPreset === 'global'
+                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                  : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
+              }`}
+            >
+              <Globe2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span>Global</span>
+            </button>
+
+            {selectedId && (
+              <button
+                type="button"
+                onClick={() => onCameraPresetChange('target')}
+                className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  cameraPreset === 'target'
+                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
+                    : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
+                }`}
+              >
+                <Navigation className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                <span>Target</span>
+              </button>
+            )}
+
+            <div className="w-px h-5 bg-slate-800 mx-0.5 shrink-0" aria-hidden="true" />
+
+            <button
+              type="button"
+              aria-label="Zoom In Globe"
+              title="Zoom in toward local sky"
+              onClick={() => {
+                zoomFactorRef.current = THREE.MathUtils.clamp(zoomFactorRef.current * 0.62, 0.25, 4);
+              }}
+              className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 text-slate-300 hover:text-white hover:bg-slate-800/80 rounded-md transition-colors cursor-pointer shrink-0"
+            >
+              <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom Out Globe"
+              title="Zoom out"
+              onClick={() => {
+                zoomFactorRef.current = THREE.MathUtils.clamp(zoomFactorRef.current * 1.55, 0.25, 4);
+              }}
+              className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 text-slate-300 hover:text-white hover:bg-slate-800/80 rounded-md transition-colors cursor-pointer shrink-0"
+            >
+              <ZoomOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
