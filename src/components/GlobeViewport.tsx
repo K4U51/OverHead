@@ -47,9 +47,24 @@ const _quat = new THREE.Quaternion();
 const _scale = new THREE.Vector3();
 const _color = new THREE.Color();
 
+function disposeObject3DTree(root: THREE.Object3D) {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry) {
+      mesh.geometry.dispose();
+    }
+    if (mesh.material) {
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach((m) => m.dispose());
+      } else {
+        mesh.material.dispose();
+      }
+    }
+  });
+}
+
 function createAircraftGeometry(): THREE.ExtrudeGeometry {
   const shape = new THREE.Shape();
-  // Compact, crisp swept-wing aircraft silhouette (~0.0085 wingspan)
   shape.moveTo(0, 0.0095);
   shape.lineTo(0.0019, 0.0028);
   shape.lineTo(0.0085, -0.002);
@@ -73,7 +88,6 @@ function createAircraftGeometry(): THREE.ExtrudeGeometry {
     bevelEnabled: false,
   });
   geo.center();
-  // Rotate so nose points along +Z and wings lie in XZ plane with dorsal +Y
   geo.rotateX(-Math.PI / 2);
   return geo;
 }
@@ -81,7 +95,6 @@ function createAircraftGeometry(): THREE.ExtrudeGeometry {
 function createHeroSatelliteGroup(): THREE.Group {
   const group = new THREE.Group();
 
-  // 1. Gold thermal-foil bus
   const busGeo = new THREE.BoxGeometry(0.02, 0.02, 0.026);
   const busMat = new THREE.MeshStandardMaterial({
     color: 0xeab308,
@@ -91,7 +104,6 @@ function createHeroSatelliteGroup(): THREE.Group {
   const bus = new THREE.Mesh(busGeo, busMat);
   group.add(bus);
 
-  // 2. Solar wing panels (left & right)
   const panelGeo = new THREE.BoxGeometry(0.068, 0.0025, 0.02);
   const panelMat = new THREE.MeshStandardMaterial({
     color: 0x0ea5e9,
@@ -106,7 +118,6 @@ function createHeroSatelliteGroup(): THREE.Group {
   rightWing.position.x = 0.052;
   group.add(leftWing, rightWing);
 
-  // 3. Structural truss & nadir comms dish
   const trussGeo = new THREE.CylinderGeometry(0.0018, 0.0018, 0.14, 8);
   trussGeo.rotateZ(Math.PI / 2);
   const trussMat = new THREE.MeshStandardMaterial({
@@ -133,7 +144,6 @@ function createHeroSatelliteGroup(): THREE.Group {
 function createHeroAircraftGroup(): THREE.Group {
   const group = new THREE.Group();
 
-  // 1. Sleek fuselage aligned along +Z nose
   const fuseGeo = new THREE.CylinderGeometry(0.0022, 0.0018, 0.024, 12);
   fuseGeo.rotateX(Math.PI / 2);
   const fuseMat = new THREE.MeshStandardMaterial({
@@ -150,7 +160,6 @@ function createHeroAircraftGroup(): THREE.Group {
   nose.position.z = 0.0145;
   group.add(nose);
 
-  // 2. Swept main wing & tailplane
   const wingShape = new THREE.Shape();
   wingShape.moveTo(0, 0.006);
   wingShape.lineTo(0.014, -0.0055);
@@ -172,7 +181,6 @@ function createHeroAircraftGroup(): THREE.Group {
   const wings = new THREE.Mesh(wingGeo, wingMat);
   group.add(wings);
 
-  // 3. Vertical tailfin + amber strobe beacon
   const finGeo = new THREE.BoxGeometry(0.0008, 0.0055, 0.0045);
   const fin = new THREE.Mesh(finGeo, wingMat);
   fin.position.set(0, 0.003, -0.0095);
@@ -190,7 +198,6 @@ function createHeroAircraftGroup(): THREE.Group {
 function createObserverBeaconGroup(): THREE.Group {
   const group = new THREE.Group();
 
-  // 1. Ground contact ring
   const ringGeo = new THREE.RingGeometry(0.016, 0.024, 32);
   ringGeo.rotateX(-Math.PI / 2);
   const ringMat = new THREE.MeshBasicMaterial({
@@ -204,7 +211,6 @@ function createObserverBeaconGroup(): THREE.Group {
   ring.position.y = 0.003;
   group.add(ring);
 
-  // 2. Vertical spire
   const spireGeo = new THREE.CylinderGeometry(0.0022, 0.0045, 0.036, 12);
   const spireMat = new THREE.MeshStandardMaterial({
     color: 0x34d399,
@@ -217,7 +223,6 @@ function createObserverBeaconGroup(): THREE.Group {
   spire.position.y = 0.018;
   group.add(spire);
 
-  // 3. Top beacon diamond
   const tipGeo = new THREE.OctahedronGeometry(0.009, 0);
   const tipMat = new THREE.MeshStandardMaterial({
     color: 0xa7f3d0,
@@ -230,7 +235,6 @@ function createObserverBeaconGroup(): THREE.Group {
   tip.position.y = 0.044;
   group.add(tip);
 
-  // 4. Local sky horizon cone (~250km aircraft ring + LEO horizon mask)
   const localAirspaceGeo = new THREE.RingGeometry(0.052, 0.056, 48);
   localAirspaceGeo.rotateX(-Math.PI / 2);
   const localAirspaceMat = new THREE.MeshBasicMaterial({
@@ -244,7 +248,6 @@ function createObserverBeaconGroup(): THREE.Group {
   localAirspaceRing.position.y = 0.005;
   group.add(localAirspaceRing);
 
-  // 5. Zenith overhead ray extending up into the sky above your head
   const rayPts = [new THREE.Vector3(0, 0.028, 0), new THREE.Vector3(0, 0.34, 0)];
   const rayGeo = new THREE.BufferGeometry().setFromPoints(rayPts);
   const rayMat = new THREE.LineBasicMaterial({
@@ -255,7 +258,6 @@ function createObserverBeaconGroup(): THREE.Group {
   const zenithRay = new THREE.Line(rayGeo, rayMat);
   group.add(zenithRay);
 
-  // 6. Clean geodesic sky-dome horizon & cardinal meridian arcs (N-S, E-W)
   const arcRadius = 0.22;
   const arcMat = new THREE.LineBasicMaterial({
     color: 0x10b981,
@@ -305,7 +307,6 @@ export function GlobeViewport({
     canvasH: number;
   } | null>(null);
 
-  // Latest props stored in refs so WebGLRenderer mounts once and never tears down on state changes
   const observerRef = useRef(observer);
   const satellitesRef = useRef(satellites);
   const aircraftRef = useRef(aircraft);
@@ -322,7 +323,6 @@ export function GlobeViewport({
   selectedFlightVizRef.current = selectedFlightViz;
   onSelectTargetRef.current = onSelectTarget;
 
-  // Camera transition state shared with Three.js loop
   const cameraGoalRef = useRef<{
     active: boolean;
     camPos: THREE.Vector3;
@@ -333,10 +333,8 @@ export function GlobeViewport({
     targetPos: new THREE.Vector3(0, 0, 0),
   });
 
-  // Multiplicative zoom scale factor requested via + / - controls (1 = neutral)
   const zoomFactorRef = useRef<number>(1);
 
-  // Compute target camera goal whenever preset or nonce changes
   useEffect(() => {
     const obs = observerRef.current;
     const [ox, oy, oz] = latLonRadiusToVec3(obs.lat, obs.lon, GLOBE_RADIUS);
@@ -356,7 +354,6 @@ export function GlobeViewport({
     }
 
     if (cameraPreset === 'zenith') {
-      // Looking straight down onto the observer's local sky cap
       cameraGoalRef.current.camPos.copy(obsNorm).multiplyScalar(1.62);
       cameraGoalRef.current.targetPos.copy(obsNorm).multiplyScalar(0.98);
       cameraGoalRef.current.active = true;
@@ -386,7 +383,6 @@ export function GlobeViewport({
         acEast.normalize();
         const acSouth = new THREE.Vector3().crossVectors(tgtDir, acEast).normalize();
 
-        // Focused local airspace camera looking closely at selected aircraft and its trail
         cameraGoalRef.current.camPos
           .copy(tgtDir)
           .multiplyScalar(r + 0.21)
@@ -398,7 +394,6 @@ export function GlobeViewport({
       }
     }
 
-    // Default 'mysky' — focused angled perspective over local observer horizon & sky dome
     const camPos = obsNorm
       .clone()
       .multiplyScalar(1.25)
@@ -414,7 +409,6 @@ export function GlobeViewport({
     const container = mountRef.current;
     if (!container) return;
 
-    // 1. Software WebGL probe (SwiftShader / llvmpipe / WARP)
     const isSoftwareGl = (() => {
       const probe = document.createElement('canvas').getContext('webgl2');
       if (!probe) return true;
@@ -460,11 +454,11 @@ export function GlobeViewport({
     scene.fog = new THREE.FogExp2(0x07090e, 0.015);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
+    scene.environment = envTarget.texture;
     pmremGenerator.dispose();
 
     const camera = new THREE.PerspectiveCamera(44, width / height, 0.008, 120);
-    // Initial camera positioned closely over observer location
     const initObs = observerRef.current;
     const [iox, ioy, ioz] = latLonRadiusToVec3(initObs.lat, initObs.lon, GLOBE_RADIUS);
     const initNorm = new THREE.Vector3(iox, ioy, ioz).normalize();
@@ -483,7 +477,6 @@ export function GlobeViewport({
     controls.enablePan = false;
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.07;
-    // Allow deep close-up zoom to inspect local aircraft above observer without locking at 1.1
     controls.minDistance = 0.04;
     controls.maxDistance = 5.4;
     controls.rotateSpeed = 0.65;
@@ -495,7 +488,6 @@ export function GlobeViewport({
       cameraGoalRef.current.active = false;
     });
 
-    // Studio & Solar Lighting
     const hemiLight = new THREE.HemisphereLight(0x93c5fd, 0x0f172a, 0.85);
     scene.add(hemiLight);
 
@@ -508,7 +500,6 @@ export function GlobeViewport({
     rimLight.position.set(-sx * 8, -sy * 4 + 3, -sz * 8);
     scene.add(rimLight);
 
-    // Starfield (Instanced / Points)
     const starCount = 1200;
     const starPos = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
@@ -540,7 +531,6 @@ export function GlobeViewport({
     const stars = new THREE.Points(starGeo, starMat);
     scene.add(stars);
 
-    // Earth Globe Sphere
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const { map: earthMap, roughnessMap: earthRough } = createEarthTextures(maxAniso);
     const earthGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 64, 48);
@@ -555,7 +545,6 @@ export function GlobeViewport({
     const earthMesh = new THREE.Mesh(earthGeo, earthMat);
     scene.add(earthMesh);
 
-    // Atmospheric Rim Glow Shader
     const atmosGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.048, 48, 36);
     const atmosMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -584,21 +573,17 @@ export function GlobeViewport({
     const atmosMesh = new THREE.Mesh(atmosGeo, atmosMat);
     scene.add(atmosMesh);
 
-    // Observer GPS Beacon Group
     const observerGroup = createObserverBeaconGroup();
     scene.add(observerGroup);
 
-    // Hero Composite Satellite Model (used for selected satellite)
     const heroSatGroup = createHeroSatelliteGroup();
     heroSatGroup.visible = false;
     scene.add(heroSatGroup);
 
-    // Hero Composite Aircraft Model (used for selected aircraft)
     const heroAcGroup = createHeroAircraftGroup();
     heroAcGroup.visible = false;
     scene.add(heroAcGroup);
 
-    // Instanced Satellites
     const satGeo = new THREE.OctahedronGeometry(0.015, 0);
     const satMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -613,7 +598,6 @@ export function GlobeViewport({
     satInstanced.count = 0;
     scene.add(satInstanced);
 
-    // Instanced ADS-B Aircraft
     const adsbGeo = createAircraftGeometry();
     const adsbMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
@@ -628,7 +612,6 @@ export function GlobeViewport({
     adsbInstanced.count = 0;
     scene.add(adsbInstanced);
 
-    // Selected Satellite Orbital Track Line
     const trackGeo = new THREE.BufferGeometry();
     const trackMat = new THREE.LineBasicMaterial({
       color: 0x22d3ee,
@@ -639,7 +622,6 @@ export function GlobeViewport({
     trackLine.frustumCulled = false;
     scene.add(trackLine);
 
-    // Selected Aircraft Traveled Flight Arc (Origin / Observed Breadcrumbs -> Aircraft)
     const flightTraveledGeo = new THREE.BufferGeometry();
     const flightTraveledMat = new THREE.LineBasicMaterial({
       color: 0xfbbf24,
@@ -651,7 +633,6 @@ export function GlobeViewport({
     flightTraveledLine.visible = false;
     scene.add(flightTraveledLine);
 
-    // Selected Aircraft Remaining Flight Leg (Aircraft -> Destination)
     const flightRemainGeo = new THREE.BufferGeometry();
     const flightRemainMat = new THREE.LineDashedMaterial({
       color: 0x94a3b8,
@@ -665,7 +646,6 @@ export function GlobeViewport({
     flightRemainLine.visible = false;
     scene.add(flightRemainLine);
 
-    // Airport Origin & Destination Surface Markers
     const airportPinGeo = new THREE.RingGeometry(0.0035, 0.006, 24);
     airportPinGeo.rotateX(-Math.PI / 2);
     const originPinMat = new THREE.MeshBasicMaterial({
@@ -690,7 +670,6 @@ export function GlobeViewport({
     destPinMesh.visible = false;
     scene.add(destPinMesh);
 
-    // Selected Target Sightline (Observer -> Target) & Ground Drop Stem
     const sightPts = new Float32Array(6);
     const sightGeo = new THREE.BufferGeometry();
     sightGeo.setAttribute('position', new THREE.BufferAttribute(sightPts, 3));
@@ -717,18 +696,16 @@ export function GlobeViewport({
     stemLine.visible = false;
     scene.add(stemLine);
 
-    // Pre-warm shaders on GPU
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
-    // Screen-space + 3D Earth-occlusion picking for reliable click/tap & hover on planes and satellites
     const pickItems: Array<{
       id: string;
       kind: 'satellite' | 'aircraft';
       label: string;
       sub: string;
-      pos: THREE.Vector3;
+      xyz: [number, number, number];
     }> = [];
     let downX = 0;
     let downY = 0;
@@ -747,13 +724,13 @@ export function GlobeViewport({
 
       for (let i = 0; i < pickItems.length; i++) {
         const item = pickItems[i];
-        _vecA.copy(item.pos).project(camera);
+        _vecA.set(item.xyz[0], item.xyz[1], item.xyz[2]).project(camera);
         const sx = (_vecA.x * 0.5 + 0.5) * rect.width;
         const sy = (-_vecA.y * 0.5 + 0.5) * rect.height;
         candidates.push({
           id: item.id,
           kind: item.kind,
-          worldPos: [item.pos.x, item.pos.y, item.pos.z],
+          worldPos: item.xyz,
           screenX: sx,
           screenY: sy,
           ndcZ: _vecA.z,
@@ -811,7 +788,6 @@ export function GlobeViewport({
       const dx = ev.clientX - downX;
       const dy = ev.clientY - downY;
       const elapsed = performance.now() - pointerDownTime;
-      // Tolerate slight finger jitter on tap while ignoring orbit drags
       if (dx * dx + dy * dy > 196 || elapsed > 600) return;
 
       const hitRadius = ev.pointerType === 'touch' ? 32 : 24;
@@ -827,7 +803,6 @@ export function GlobeViewport({
     canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('pointerup', onPointerUp);
 
-    // ResizeObserver for crisp layout transitions (desktop <-> mobile)
     const handleResize = () => {
       const w = container.clientWidth || 1;
       const h = container.clientHeight || 1;
@@ -838,7 +813,6 @@ export function GlobeViewport({
     const resizeObserver = new ResizeObserver(handleResize);
     resizeObserver.observe(container);
 
-    // Render loop with Software-WebGL afterDraw() pacing
     let frameId = 0;
     let disposed = false;
     let prevTime = performance.now();
@@ -870,11 +844,9 @@ export function GlobeViewport({
       const track = selectedTrackRef.current;
       const flightViz = selectedFlightVizRef.current;
 
-      // Update Sun direction smoothly
       const [sunX, sunY, sunZ] = getSunDirectionVec3(new Date());
       sunLight.position.set(sunX * 12, sunY * 12, sunZ * 12);
 
-      // Update Observer GPS Beacon transform on globe surface (scale gracefully when zoomed very close)
       const [ox, oy, oz] = latLonRadiusToVec3(obs.lat, obs.lon, GLOBE_RADIUS);
       observerGroup.position.set(ox, oy, oz);
       _normal.set(ox, oy, oz).normalize();
@@ -884,9 +856,8 @@ export function GlobeViewport({
       const obsBeaconScale = THREE.MathUtils.clamp(0.2 + obsSurfaceDist * 1.4, 0.22, 1.0);
       observerGroup.scale.setScalar(obsBeaconScale);
 
-      // Apply button multiplicative zoom smoothly by updating or setting cameraGoalRef
       if (zoomFactorRef.current !== 1) {
-        const factor = zoomFactorRef.current;
+        const factor = THREE.MathUtils.clamp(zoomFactorRef.current, 0.25, 4);
         zoomFactorRef.current = 1;
 
         const baseTarget = cameraGoalRef.current.active
@@ -896,7 +867,6 @@ export function GlobeViewport({
           ? cameraGoalRef.current.camPos
           : camera.position;
 
-        // If zooming in while target was Earth's center (Global view), anchor onto observer surface so zoom focuses locally
         if (factor < 1 && baseTarget.lengthSq() < 0.05) {
           cameraGoalRef.current.targetPos.copy(_normal).multiplyScalar(0.99);
         } else {
@@ -909,14 +879,12 @@ export function GlobeViewport({
         _vecA.normalize().multiplyScalar(nextDist);
         cameraGoalRef.current.camPos.copy(cameraGoalRef.current.targetPos).add(_vecA);
 
-        // Keep above Earth surface
         if (cameraGoalRef.current.camPos.length() < GLOBE_RADIUS + 0.032) {
           cameraGoalRef.current.camPos.setLength(GLOBE_RADIUS + 0.032);
         }
         cameraGoalRef.current.active = true;
       }
 
-      // Update Camera Fly-To Goal if active
       if (cameraGoalRef.current.active) {
         const lambda = 6.2;
         const alpha = 1 - Math.exp(-lambda * Math.min(dt, 0.1));
@@ -934,13 +902,11 @@ export function GlobeViewport({
 
       controls.update();
 
-      // Prevent camera from ever clipping inside the globe mesh while allowing deep close-up aircraft zoom
       const minSurfaceClearance = GLOBE_RADIUS + 0.03;
       if (camera.position.length() < minSurfaceClearance) {
         camera.position.setLength(minSurfaceClearance);
       }
 
-      // Update Satellites InstancedMesh & reset screen-pick buffer
       const satCount = Math.min(sats.length, MAX_SAT_INSTANCES);
       satInstanced.count = satCount;
       pickItems.length = 0;
@@ -959,7 +925,7 @@ export function GlobeViewport({
           kind: 'satellite',
           label: s.name,
           sub: `${s.category} · ${Math.round(s.altKm)} km · ${s.elevationDeg.toFixed(0)}° El`,
-          pos: new THREE.Vector3(px, py, pz),
+          xyz: [px, py, pz],
         });
         _normal.copy(_vecA).normalize();
         _quat.setFromUnitVectors(_up, _normal);
@@ -994,12 +960,10 @@ export function GlobeViewport({
       satInstanced.instanceMatrix.needsUpdate = true;
       if (satInstanced.instanceColor) satInstanced.instanceColor.needsUpdate = true;
 
-      // Update ADS-B Aircraft InstancedMesh
       const acCount = Math.min(acs.length, MAX_ADSB_INSTANCES);
       adsbInstanced.count = acCount;
       let selectedAcFound = false;
 
-      // Scale aircraft smoothly down when zoomed very close so tightly grouped terminal traffic separates cleanly
       const camSurfaceDist = Math.max(0.03, camera.position.length() - GLOBE_RADIUS);
       const zoomAcScale = THREE.MathUtils.clamp(0.06 + camSurfaceDist * 0.85, 0.11, 1.0);
       const pinScale = THREE.MathUtils.clamp(0.25 + camSurfaceDist * 0.85, 0.28, 1.1);
@@ -1016,11 +980,10 @@ export function GlobeViewport({
           kind: 'aircraft',
           label: ac.callsign,
           sub: `${ac.aircraftType || 'Aircraft'} · ${Math.round(ac.altFt).toLocaleString()} ft · ${ac.elevationDeg.toFixed(0)}° El`,
-          pos: new THREE.Vector3(px, py, pz),
+          xyz: [px, py, pz],
         });
         _normal.copy(_vecA).normalize();
 
-        // Compute local East & North tangent frame at aircraft position
         _east.crossVectors(_up, _normal);
         if (_east.lengthSq() < 1e-6) _east.set(1, 0, 0);
         _east.normalize();
@@ -1034,7 +997,6 @@ export function GlobeViewport({
           .normalize();
         _right.crossVectors(_normal, _forward).normalize();
 
-        // Basis matrix: X = -right (since forward = +Z), Y = normal, Z = forward
         _mat4.makeBasis(_right.negate(), _normal, _forward);
         _quat.setFromRotationMatrix(_mat4);
 
@@ -1045,347 +1007,4 @@ export function GlobeViewport({
         adsbInstanced.setMatrixAt(i, _mat4);
 
         if (isSel) {
-          _color.setHex(0xfef08a);
-          selectedAcFound = true;
-          heroAcGroup.visible = true;
-          heroAcGroup.position.copy(_vecA);
-          heroAcGroup.quaternion.copy(_quat);
-          const heroScale = THREE.MathUtils.clamp(0.11 + camSurfaceDist * 0.75, 0.18, 0.9);
-          heroAcGroup.scale.setScalar(heroScale);
-          selectedTargetVec = _vecB.copy(_vecA);
-          const [gx, gy, gz] = latLonRadiusToVec3(ac.lat, ac.lon, GLOBE_RADIUS);
-          selectedGroundVec = _vecC.set(gx, gy, gz);
-        } else if (ac.isOverhead) {
-          _color.setHex(0xf59e0b);
-        } else {
-          _color.setHex(0xb45309);
-        }
-        adsbInstanced.setColorAt(i, _color);
-      }
-
-      if (!selectedAcFound) {
-        heroAcGroup.visible = false;
-      }
-
-      adsbInstanced.instanceMatrix.needsUpdate = true;
-      if (adsbInstanced.instanceColor) adsbInstanced.instanceColor.needsUpdate = true;
-
-      // Update Orbit Track Geometry only when track array changes
-      if (track !== lastTrackRef) {
-        lastTrackRef = track;
-        if (track.length >= 2) {
-          const pts = new Float32Array(track.length * 3);
-          for (let i = 0; i < track.length; i++) {
-            const pt = track[i];
-            const rr = altKmToGlobeRadius(pt.altKm, 'satellite', GLOBE_RADIUS);
-            const [tx, ty, tz] = latLonRadiusToVec3(pt.lat, pt.lon, rr);
-            pts[i * 3] = tx;
-            pts[i * 3 + 1] = ty;
-            pts[i * 3 + 2] = tz;
-          }
-          trackGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-          trackGeo.computeBoundingSphere();
-          trackLine.visible = true;
-        } else {
-          trackLine.visible = false;
-        }
-      }
-
-      // Update Flight Traveled So Far + Remaining Route + Airport Pins
-      if (flightViz !== lastFlightVizRef) {
-        lastFlightVizRef = flightViz;
-        if (flightViz && flightViz.traveledArc.length >= 2) {
-          const pts = new Float32Array(flightViz.traveledArc.length * 3);
-          for (let i = 0; i < flightViz.traveledArc.length; i++) {
-            const pt = flightViz.traveledArc[i];
-            const rr = altKmToGlobeRadius(pt.altKm, 'aircraft', GLOBE_RADIUS);
-            const [tx, ty, tz] = latLonRadiusToVec3(pt.lat, pt.lon, rr);
-            pts[i * 3] = tx;
-            pts[i * 3 + 1] = ty;
-            pts[i * 3 + 2] = tz;
-          }
-          flightTraveledGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-          flightTraveledGeo.computeBoundingSphere();
-          flightTraveledLine.visible = true;
-        } else {
-          flightTraveledLine.visible = false;
-        }
-
-        if (flightViz && flightViz.remainingArc.length >= 2) {
-          const pts = new Float32Array(flightViz.remainingArc.length * 3);
-          for (let i = 0; i < flightViz.remainingArc.length; i++) {
-            const pt = flightViz.remainingArc[i];
-            const rr = altKmToGlobeRadius(pt.altKm, 'aircraft', GLOBE_RADIUS);
-            const [tx, ty, tz] = latLonRadiusToVec3(pt.lat, pt.lon, rr);
-            pts[i * 3] = tx;
-            pts[i * 3 + 1] = ty;
-            pts[i * 3 + 2] = tz;
-          }
-          flightRemainGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-          flightRemainGeo.computeBoundingSphere();
-          flightRemainLine.computeLineDistances();
-          flightRemainLine.visible = true;
-        } else {
-          flightRemainLine.visible = false;
-        }
-
-        if (flightViz?.origin) {
-          const [ax, ay, az] = latLonRadiusToVec3(
-            flightViz.origin.lat,
-            flightViz.origin.lon,
-            GLOBE_RADIUS + 0.004,
-          );
-          originPinMesh.position.set(ax, ay, az);
-          _normal.set(ax, ay, az).normalize();
-          originPinMesh.quaternion.setFromUnitVectors(_up, _normal);
-          originPinMesh.visible = true;
-        } else {
-          originPinMesh.visible = false;
-        }
-
-        if (flightViz?.destination) {
-          const [dx, dy, dz] = latLonRadiusToVec3(
-            flightViz.destination.lat,
-            flightViz.destination.lon,
-            GLOBE_RADIUS + 0.004,
-          );
-          destPinMesh.position.set(dx, dy, dz);
-          _normal.set(dx, dy, dz).normalize();
-          destPinMesh.quaternion.setFromUnitVectors(_up, _normal);
-          destPinMesh.visible = true;
-        } else {
-          destPinMesh.visible = false;
-        }
-      }
-
-      // Update Selected Target Sightline & Ground Drop Stem
-      if (selectedTargetVec && selectedGroundVec) {
-        const sAttr = sightGeo.attributes.position as THREE.BufferAttribute;
-        sAttr.setXYZ(0, ox, oy, oz);
-        sAttr.setXYZ(1, selectedTargetVec.x, selectedTargetVec.y, selectedTargetVec.z);
-        sAttr.needsUpdate = true;
-        sightLine.visible = true;
-
-        const gAttr = stemGeo.attributes.position as THREE.BufferAttribute;
-        gAttr.setXYZ(0, selectedGroundVec.x, selectedGroundVec.y, selectedGroundVec.z);
-        gAttr.setXYZ(1, selectedTargetVec.x, selectedTargetVec.y, selectedTargetVec.z);
-        gAttr.needsUpdate = true;
-        stemLine.visible = true;
-      } else {
-        sightLine.visible = false;
-        stemLine.visible = false;
-      }
-    }
-
-    function tick() {
-      if (disposed) return;
-      const now = performance.now();
-      const dt = Math.min(0.1, (now - prevTime) / 1000);
-      prevTime = now;
-
-      updateSceneObjects(dt);
-      renderer.render(scene, camera);
-
-      if (isSoftwareGl) {
-        afterDraw(tick);
-      } else {
-        frameId = requestAnimationFrame(tick);
-      }
-    }
-
-    tick();
-
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
-      resizeObserver.disconnect();
-      canvas.removeEventListener('pointerdown', onPointerDown);
-      canvas.removeEventListener('pointermove', onPointerMove);
-      canvas.removeEventListener('pointerleave', onPointerLeave);
-      canvas.removeEventListener('pointerup', onPointerUp);
-      canvas.removeEventListener('webglcontextlost', handleContextLost);
-      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
-      controls.dispose();
-      earthMap.dispose();
-      earthRough.dispose();
-      earthGeo.dispose();
-      earthMat.dispose();
-      atmosGeo.dispose();
-      atmosMat.dispose();
-      starGeo.dispose();
-      starMat.dispose();
-      satGeo.dispose();
-      satMat.dispose();
-      adsbGeo.dispose();
-      adsbMat.dispose();
-      trackGeo.dispose();
-      trackMat.dispose();
-      flightTraveledGeo.dispose();
-      flightTraveledMat.dispose();
-      flightRemainGeo.dispose();
-      flightRemainMat.dispose();
-      airportPinGeo.dispose();
-      originPinMat.dispose();
-      destPinMat.dispose();
-      sightGeo.dispose();
-      sightMat.dispose();
-      stemGeo.dispose();
-      stemMat.dispose();
-      renderer.dispose();
-      if (canvas.parentElement === container) {
-        container.removeChild(canvas);
-      }
-    };
-  }, []);
-
-  return (
-    <div className="relative w-full h-full bg-[#07090E] overflow-hidden select-none">
-      {/* Dedicated empty Three.js WebGL mount */}
-      <div
-        ref={mountRef}
-        data-testid="globe-canvas-container"
-        className="w-full h-full cursor-grab active:cursor-grabbing"
-      />
-
-      {hoveredChip && (
-        <div
-          className="pointer-events-none absolute z-20 px-2.5 py-1.5 rounded-md bg-[#0B101B]/95 border border-slate-700/90 shadow-lg text-xs max-w-[230px]"
-          style={{
-            left: Math.min(Math.max(12, hoveredChip.x + 14), Math.max(12, hoveredChip.canvasW - 235)),
-            top: Math.min(Math.max(12, hoveredChip.y - 18), Math.max(12, hoveredChip.canvasH - 68)),
-          }}
-        >
-          <div
-            className={`font-semibold truncate ${
-              hoveredChip.kind === 'satellite' ? 'text-cyan-300' : 'text-amber-300'
-            }`}
-          >
-            {hoveredChip.label}
-          </div>
-          <div className="text-[10px] font-mono-tabular text-slate-300 truncate">{hoveredChip.sub}</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Click to expand details</div>
-        </div>
-      )}
-
-      {contextLost && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#07090E]/90 text-slate-300 text-sm">
-          Restoring 3D graphics context...
-        </div>
-      )}
-
-      {/* Subtle Top-Left Legend Readout (Zero pills, unboxed typographic telemetry) */}
-      <div className="pointer-events-none absolute top-3 left-3.5 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-tabular text-slate-400">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
-          <span className="text-slate-300">You (GPS)</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-2 h-2 rotate-45 bg-cyan-400" aria-hidden="true" />
-          <span className="text-slate-300">Satellites</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-2 h-2 bg-amber-400" aria-hidden="true" />
-          <span className="text-slate-300">ADS-B Aircraft</span>
-        </span>
-      </div>
-
-      {/* Collapsible Bottom-Center Camera Dock (Zero backdrop-blur over WebGL) */}
-      <div className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 max-w-[calc(100vw-16px)]">
-        <button
-          type="button"
-          onClick={() => setDockCollapsed((v) => !v)}
-          aria-expanded={!dockCollapsed}
-          aria-label={dockCollapsed ? 'Show Globe Controls' : 'Hide Globe Controls'}
-          className="px-2 py-0.5 sm:px-2.5 sm:py-1 text-[10px] sm:text-[11px] font-medium text-slate-400 hover:text-slate-100 bg-[#0B101B]/95 border border-slate-800 rounded-md flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          {dockCollapsed ? <Eye className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> : <EyeOff className="w-3 h-3 sm:w-3.5 sm:h-3.5" />}
-          <span>{dockCollapsed ? 'Controls' : 'Hide Controls'}</span>
-        </button>
-
-        {!dockCollapsed && (
-          <div className="flex flex-nowrap items-center gap-0.5 sm:gap-1 p-1 bg-[#0B101B]/95 border border-slate-800 rounded-lg shadow-lg max-w-full overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => onCameraPresetChange('mysky')}
-              className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                cameraPreset === 'mysky'
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                  : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
-              }`}
-            >
-              <LocateFixed className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>My Sky</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onCameraPresetChange('zenith')}
-              className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                cameraPreset === 'zenith'
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                  : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
-              }`}
-            >
-              <Compass className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>Zenith</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onCameraPresetChange('global')}
-              className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                cameraPreset === 'global'
-                  ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                  : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
-              }`}
-            >
-              <Globe2 className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>Global</span>
-            </button>
-
-            {selectedId && (
-              <button
-                type="button"
-                onClick={() => onCameraPresetChange('target')}
-                className={`px-2 sm:px-3 py-1 sm:py-1.5 min-h-[32px] sm:min-h-[36px] text-[11px] sm:text-xs font-medium rounded-md flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  cameraPreset === 'target'
-                    ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-500/40'
-                    : 'text-slate-300 hover:bg-slate-800/80 border border-transparent'
-                }`}
-              >
-                <Navigation className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                <span>Target</span>
-              </button>
-            )}
-
-            <div className="w-px h-5 bg-slate-800 mx-0.5 shrink-0" aria-hidden="true" />
-
-            <button
-              type="button"
-              aria-label="Zoom In Globe"
-              title="Zoom in toward local sky"
-              onClick={() => {
-                zoomFactorRef.current *= 0.62;
-              }}
-              className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 text-slate-300 hover:text-white hover:bg-slate-800/80 rounded-md transition-colors cursor-pointer shrink-0"
-            >
-              <ZoomIn className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Zoom Out Globe"
-              title="Zoom out"
-              onClick={() => {
-                zoomFactorRef.current *= 1.55;
-              }}
-              className="flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 text-slate-300 hover:text-white hover:bg-slate-800/80 rounded-md transition-colors cursor-pointer shrink-0"
-            >
-              <ZoomOut className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
+          _color.set
