@@ -51,6 +51,7 @@ function deadReckonAircraft(raw: RawAircraftRecord, elapsedSec: number): RawAirc
   if (elapsedSec <= 0 || elapsedSec > 20 || raw.groundSpeedKts <= 10 || raw.altFt <= 100) {
     return raw;
   }
+  // 1 knot = 0.000514444 km/s; 1 deg lat ≈ 111.32 km
   const distKm = raw.groundSpeedKts * 0.000514444 * elapsedSec;
   const hdgRad = (raw.trackDeg * Math.PI) / 180;
   const dLat = (distKm * Math.cos(hdgRad)) / 111.32;
@@ -81,26 +82,27 @@ export default function App() {
     FALLBACK_OMM_CATALOG.map((omm) => ({ omm, satrec: buildSatRec(omm) })),
   );
   const [rawAircraft, setRawAircraft] = useState<RawAircraftRecord[]>([]);
-  const [adsbSnapshotMs, setAdsbSnapshotMs] = useState<number>(() => Date.now());
+  const [adsbSnapshotMs, setAdsbSnapshotMs] = useState<number>(Date.now());
 
-  const [feedStatus, setFeedStatus] = useState<FeedStatus>(() => ({
+  const [feedStatus, setFeedStatus] = useState<FeedStatus>({
     satSource: 'catalog',
     satCount: FALLBACK_OMM_CATALOG.length,
     satUpdatedAt: Date.now(),
     adsbSource: 'loading',
     adsbCount: 0,
     adsbUpdatedAt: null,
-  }));
+  });
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const watchIdRef = useRef<number | null>(null);
   const rawAircraftCountRef = useRef<number>(0);
-  const flightTrailsRef = useRef>(new Map());
+  const flightTrailsRef = useRef<Map<string, OrbitPoint[]>>(new Map());
   const [trailsVersion, setTrailsVersion] = useState(0);
   const [selectedMedia, setSelectedMedia] = useState<TargetMediaInfo | null>(null);
   const [selectedMediaLoading, setSelectedMediaLoading] = useState(false);
   const [detailsExpanded, setDetailsExpanded] = useState(false);
 
+  // Fetch live CelesTrak open-source orbital elements (backend proxy or direct browser CORS)
   useEffect(() => {
     let active = true;
     fetchSatellitesClient()
@@ -133,10 +135,25 @@ export default function App() {
     };
   }, []);
 
+  const lastAdsbCoordRef = useRef<{ lat: number; lon: number } | null>(null);
+
+  // Fetch live ADS-B aircraft around observer location & accumulate live flight trails
   const fetchAdsb = useCallback(async (lat: number, lon: number) => {
     setFeedStatus((prev) => ({ ...prev, adsbSource: prev.adsbCount === 0 ? 'loading' : prev.adsbSource }));
+    const prevCoord = lastAdsbCoordRef.current;
+    const sameArea =
+      prevCoord !== null && haversineDistanceKm(prevCoord.lat, prevCoord.lon, lat, lon) < 25;
+
     try {
       const data = await fetchAdsbClient(lat, lon, 160);
+      if (data.source === 'unavailable' && sameArea && rawAircraftCountRef.current > 0) {
+        setFeedStatus((prev) => ({
+          ...prev,
+          adsbError: data.error,
+        }));
+        return;
+      }
+
       const snapMs = Date.now();
       const trails = flightTrailsRef.current;
 
@@ -153,6 +170,7 @@ export default function App() {
         }
       }
 
+      // Prune trails unseen for > 15 minutes
       for (const [k, pts] of trails.entries()) {
         const last = pts[pts.length - 1];
         if (!last || snapMs - last.timestampMs > 15 * 60 * 1000) {
@@ -160,6 +178,7 @@ export default function App() {
         }
       }
 
+      lastAdsbCoordRef.current = { lat, lon };
       setTrailsVersion((v) => v + 1);
       rawAircraftCountRef.current = data.aircraft.length;
       setRawAircraft(data.aircraft);
@@ -174,12 +193,13 @@ export default function App() {
     } catch (err) {
       setFeedStatus((prev) => ({
         ...prev,
-        adsbSource: 'unavailable',
+        adsbSource: sameArea && rawAircraftCountRef.current > 0 ? prev.adsbSource : 'unavailable',
         adsbError: err instanceof Error ? err.message : 'Unable to reach ADS-B feed',
       }));
     }
   }, []);
 
+  // Poll ADS-B every 15s and whenever observer location changes meaningfully
   useEffect(() => {
     let active = true;
     let retryTimer: number | null = null;
@@ -206,6 +226,7 @@ export default function App() {
     };
   }, [observer.lat, observer.lon, fetchAdsb]);
 
+  // Real-time 1Hz orbital propagation clock
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
@@ -213,6 +234,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
+  // Request phone/browser GPS
   const requestGps = useCallback((silent = false) => {
     if (!('geolocation' in navigator)) {
       if (!silent) setGpsError('Geolocation is not supported by this browser.');
@@ -275,6 +297,7 @@ export default function App() {
     );
   }, []);
 
+  // Silently adopt GPS on load only if permission was already granted on phone
   useEffect(() => {
     if ('permissions' in navigator && typeof navigator.permissions.query === 'function') {
       navigator.permissions
@@ -327,6 +350,7 @@ export default function App() {
     setCameraRequestNonce((n) => n + 1);
   }, []);
 
+  // Compute live 1Hz satellite & ADS-B telemetry relative to observer
   const { allSatellites, allAircraft, overheadSatCount, overheadAcCount } = useMemo(() => {
     const now = new Date(nowMs);
     const sats: SatelliteState[] = [];
@@ -358,6 +382,7 @@ export default function App() {
     };
   }, [satBundles, rawAircraft, adsbSnapshotMs, observer, nowMs]);
 
+  // Filtered objects for 3D Globe
   const globeSatellites = useMemo(() => {
     if (filterMode === 'aircraft') return [];
     if (filterMode === 'overhead') return allSatellites.filter((s) => s.isOverhead || s.id === selectedId);
@@ -370,6 +395,7 @@ export default function App() {
     return allAircraft;
   }, [allAircraft, filterMode, selectedId]);
 
+  // Filtered & sorted targets for Inspector List
   const filteredTargets: SkyTarget[] = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const combined: SkyTarget[] = [...globeSatellites, ...globeAircraft];
@@ -410,8 +436,7 @@ export default function App() {
     );
   }, [selectedId, allSatellites, allAircraft]);
 
-  const selectedTargetId = selectedTarget?.id ?? null;
-
+  // Fetch available photo + route/summary when target selection changes
   useEffect(() => {
     if (!selectedTarget) {
       setSelectedMedia(null);
@@ -443,8 +468,9 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [selectedTargetId, selectedTarget]);
+  }, [selectedTarget?.id]);
 
+  // Recompute orbital track and next pass only when selected satellite or observer changes (or every 30s)
   const trackEpochBucket = Math.floor(nowMs / 30000);
   const { selectedTrack, selectedPass } = useMemo<{
     selectedTrack: OrbitPoint[];
@@ -462,20 +488,20 @@ export default function App() {
       selectedTrack: computeSatelliteTrack(bundle.satrec, bundle.omm, refDate, 72),
       selectedPass: predictNextPass(bundle.satrec, observer, refDate, 5, 18),
     };
-  }, [selectedTargetId, selectedTarget, satBundles, observer, trackEpochBucket]);
+  }, [selectedTarget?.id, satBundles, observer, trackEpochBucket]);
 
+  // Recompute Flight Travels So Far arc for selected aircraft
   const flightBucket = Math.floor(nowMs / 5000);
   const selectedFlightViz: FlightVisualizationData | null = useMemo(() => {
     if (!selectedTarget || selectedTarget.kind !== 'aircraft') {
       return null;
     }
-    const sampleMs = flightBucket * 5000;
     const recorded = flightTrailsRef.current.get(selectedTarget.id) ?? [];
     const currentPoint: OrbitPoint = {
       lat: selectedTarget.lat,
       lon: selectedTarget.lon,
       altKm: selectedTarget.altKm,
-      timestampMs: sampleMs,
+      timestampMs: nowMs,
     };
     const observedTrail = [...recorded, currentPoint];
     const observedDistanceKm = computePathDistanceKm(observedTrail);
@@ -540,6 +566,7 @@ export default function App() {
       };
     }
 
+    // Immediate heading backtrack vector (~50 km) before multi-poll breadcrumbs accumulate
     const back = projectBacktrackPoint(
       selectedTarget.lat,
       selectedTarget.lon,
@@ -564,7 +591,7 @@ export default function App() {
       routeTotalKm: null,
       isEstimatedBacktrack: true,
     };
-  }, [selectedTargetId, selectedTarget, selectedMedia, trailsVersion, flightBucket]);
+  }, [selectedTarget?.id, selectedMedia, trailsVersion, flightBucket]);
 
   const handleCameraPresetChange = useCallback((preset: CameraPreset) => {
     setCameraPreset(preset);
@@ -594,6 +621,7 @@ export default function App() {
       />
 
       <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        {/* Primary 3D Globe Viewport */}
         <section
           aria-label="3D Earth and overhead sky globe"
           className="relative flex-1 min-h-0 lg:h-full overflow-hidden"
@@ -612,6 +640,7 @@ export default function App() {
           />
         </section>
 
+        {/* Docked Overhead Sky List & Detail Panel */}
         <SkyInspector
           observer={observer}
           gpsError={gpsError}

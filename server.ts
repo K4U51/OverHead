@@ -184,10 +184,11 @@ interface AdsbCacheEntry {
 
 const adsbCache = new Map<string, AdsbCacheEntry>();
 const ADSB_CACHE_TTL_MS = 10 * 1000;
+const ADSB_STALE_FALLBACK_MS = 5 * 60 * 1000;
 
 async function fetchAdsbFromAdsbLol(lat: number, lon: number, distNm: number): Promise<RawAircraftRecord[]> {
   const url = `https://api.adsb.lol/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${Math.round(distNm)}`;
-  const res = await fetchWithTimeout(url, 6500);
+  const res = await fetchWithTimeout(url, 4500);
   if (!res.ok) {
     throw new Error(`adsb.lol HTTP ${res.status}`);
   }
@@ -197,7 +198,7 @@ async function fetchAdsbFromAdsbLol(lat: number, lon: number, distNm: number): P
 
 async function fetchAdsbFromAdsbFi(lat: number, lon: number, distNm: number): Promise<RawAircraftRecord[]> {
   const url = `https://opendata.adsb.fi/api/v2/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${Math.round(distNm)}`;
-  const res = await fetchWithTimeout(url, 6500);
+  const res = await fetchWithTimeout(url, 4500);
   if (!res.ok) {
     throw new Error(`adsb.fi HTTP ${res.status}`);
   }
@@ -208,7 +209,7 @@ async function fetchAdsbFromAdsbFi(lat: number, lon: number, distNm: number): Pr
 async function fetchAdsbFromOpenSky(lat: number, lon: number, distNm: number): Promise<RawAircraftRecord[]> {
   const { lamin, lamax, lomin, lomax } = computeBoundingBox(lat, lon, distNm);
   const url = `https://opensky-network.org/api/states/all?lamin=${lamin}&lomin=${lomin}&lamax=${lamax}&lomax=${lomax}`;
-  const res = await fetchWithTimeout(url, 6500);
+  const res = await fetchWithTimeout(url, 4500);
   if (!res.ok) {
     throw new Error(`OpenSky HTTP ${res.status}`);
   }
@@ -274,35 +275,38 @@ async function startServer() {
     }
 
     try {
-      const aircraft = await fetchAdsbFromAdsbLol(lat, lon, dist);
-      const entry: AdsbCacheEntry = { source: 'adsb.lol', fetchedAt: Date.now(), aircraft };
+      const winner = await Promise.any([
+        fetchAdsbFromAdsbLol(lat, lon, dist).then((aircraft) => ({ source: 'adsb.lol' as const, aircraft })),
+        fetchAdsbFromAdsbFi(lat, lon, dist).then((aircraft) => ({ source: 'adsb.fi' as const, aircraft })),
+      ]);
+      const entry: AdsbCacheEntry = { source: winner.source, fetchedAt: Date.now(), aircraft: winner.aircraft };
       adsbCache.set(cacheKey, entry);
       res.json(entry);
       return;
-    } catch (adsbLolErr) {
+    } catch (raceErr) {
       try {
-        const aircraft = await fetchAdsbFromAdsbFi(lat, lon, dist);
-        const entry: AdsbCacheEntry = { source: 'adsb.fi', fetchedAt: Date.now(), aircraft };
+        const aircraft = await fetchAdsbFromOpenSky(lat, lon, dist);
+        const entry: AdsbCacheEntry = { source: 'opensky', fetchedAt: Date.now(), aircraft };
         adsbCache.set(cacheKey, entry);
         res.json(entry);
         return;
-      } catch {
-        try {
-          const aircraft = await fetchAdsbFromOpenSky(lat, lon, dist);
-          const entry: AdsbCacheEntry = { source: 'opensky', fetchedAt: Date.now(), aircraft };
-          adsbCache.set(cacheKey, entry);
-          res.json(entry);
+      } catch (openSkyErr) {
+        if (cached && Date.now() - cached.fetchedAt < ADSB_STALE_FALLBACK_MS) {
+          res.json(cached);
           return;
-        } catch (openSkyErr) {
-          const message =
-            adsbLolErr instanceof Error ? adsbLolErr.message : String(openSkyErr ?? 'Live ADS-B feed unavailable');
-          res.json({
-            source: 'unavailable',
-            fetchedAt: Date.now(),
-            aircraft: [],
-            error: message,
-          });
         }
+        const message =
+          openSkyErr instanceof Error
+            ? openSkyErr.message
+            : raceErr instanceof Error
+              ? raceErr.message
+              : 'Live ADS-B feed unavailable';
+        res.json({
+          source: 'unavailable',
+          fetchedAt: Date.now(),
+          aircraft: [],
+          error: message,
+        });
       }
     }
   });
@@ -361,7 +365,7 @@ async function startServer() {
   if (IS_PROD) {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
-    app.get('/{*splat}', (_req, res) => {
+    app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   } else {

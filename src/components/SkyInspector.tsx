@@ -199,11 +199,13 @@ export function SkyInspector({
       ? `adsb.lol (${feedStatus.adsbCount})`
       : feedStatus.adsbSource === 'adsb.fi'
         ? `adsb.fi (${feedStatus.adsbCount})`
-        : feedStatus.adsbSource === 'opensky'
-          ? `OpenSky (${feedStatus.adsbCount})`
-          : feedStatus.adsbSource === 'loading'
-            ? 'Scanning airspace...'
-            : 'ADS-B offline';
+        : feedStatus.adsbSource === 'airplanes.live'
+          ? `airplanes.live (${feedStatus.adsbCount})`
+          : feedStatus.adsbSource === 'opensky'
+            ? `OpenSky (${feedStatus.adsbCount})`
+            : feedStatus.adsbSource === 'loading'
+              ? 'Scanning airspace...'
+              : 'ADS-B offline';
 
   const isExpandedDetail = Boolean(selectedTarget && detailsExpanded);
 
@@ -317,7 +319,10 @@ export function SkyInspector({
             <span aria-hidden="true" className="mx-1.5">
               ·
             </span>
-            <span className={feedStatus.adsbSource === 'unavailable' ? 'text-amber-400' : ''}>
+            <span
+              className={feedStatus.adsbSource === 'unavailable' ? 'text-amber-400' : ''}
+              title={feedStatus.adsbSource === 'unavailable' ? feedStatus.adsbError : undefined}
+            >
               {adsbLabel}
             </span>
           </div>
