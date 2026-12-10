@@ -4,14 +4,23 @@ import {
   isLikelyFlightCallsign,
   type AdsbdbAircraftResponse,
   type AdsbdbRouteResponse,
+  type PlanespottersResponse,
 } from '../utils/mediaParsers';
 import { mapSatelliteToWikiTopic } from '../utils/skyMath';
-import { apiUrl, detectApiBackend } from './skyFeeds';
 
-const mediaCache = new Map<string, TargetMediaInfo>();
-const inFlightMedia = new Map<string, Promise<TargetMediaInfo>>();
+const API_BASE = String(import.meta.env.VITE_API_BASE ?? '')
+  .trim()
+  .replace(/\/+$/, '');
 
-async function fetchJsonSafe<T>(url: string, timeoutMs = 4500): Promise<T | null> {
+const MEDIA_CACHE_TTL_MS = 15 * 60 * 1000;
+const mediaCache = new Map<string, { fetchedAt: number; data: TargetMediaInfo }>();
+
+function buildApiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  return API_BASE ? `${API_BASE}${cleanPath}` : cleanPath;
+}
+
+async function fetchJsonOrNull<T>(url: string, timeoutMs = 4500): Promise<T | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -28,114 +37,113 @@ async function fetchJsonSafe<T>(url: string, timeoutMs = 4500): Promise<T | null
   }
 }
 
+function cacheMediaResult(key: string, data: TargetMediaInfo): TargetMediaInfo {
+  if (mediaCache.size >= 250) {
+    const oldestKey = mediaCache.keys().next().value;
+    if (oldestKey) mediaCache.delete(oldestKey);
+  }
+  mediaCache.set(key, { fetchedAt: Date.now(), data });
+  return data;
+}
+
 export async function fetchAircraftMediaAndRoute(
   hex: string,
-  callsign: string,
-): Promise<TargetMediaInfo> {
-  const cleanHex = hex.trim().toUpperCase();
-  const cleanCall = callsign.trim().toUpperCase();
+  callsign?: string,
+): Promise<TargetMediaInfo | null> {
+  const cleanHex = String(hex ?? '').trim().toUpperCase();
+  const cleanCall = String(callsign ?? '').trim().toUpperCase();
+
+  if (!/^[0-9A-F]{4,8}$/.test(cleanHex)) {
+    return null;
+  }
+  if (cleanCall && !/^[0-9A-Z\-]{2,12}$/.test(cleanCall)) {
+    return null;
+  }
+
   const cacheKey = `ac:${cleanHex}:${cleanCall}`;
+  const cached = mediaCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < MEDIA_CACHE_TTL_MS) {
+    return cached.data;
+  }
 
-  const existing = mediaCache.get(cacheKey);
-  if (existing) return existing;
-
-  const pending = inFlightMedia.get(cacheKey);
-  if (pending) return pending;
-
-  const promise = (async (): Promise<TargetMediaInfo> => {
-    const hasBackend = await detectApiBackend();
-
-    let result: TargetMediaInfo | null = null;
-
-    if (hasBackend) {
-      result = await fetchJsonSafe<TargetMediaInfo>(
-        apiUrl(
-          `/api/aircraft-media?hex=${encodeURIComponent(cleanHex)}&callsign=${encodeURIComponent(cleanCall)}`,
-        ),
-        6500,
+  if (API_BASE || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+    try {
+      const params = new URLSearchParams({ hex: cleanHex });
+      if (cleanCall) params.set('callsign', cleanCall);
+      const res = await fetchJsonOrNull<TargetMediaInfo>(
+        buildApiUrl(`/api/aircraft-media?${params.toString()}`),
+        5500,
       );
+      if (res) {
+        return cacheMediaResult(cacheKey, res);
+      }
+    } catch {
+      // Fall through to direct public APIs
     }
+  }
 
-    // Static GitHub Pages fallback (skips direct planespotters.net call to avoid CORS errors)
-    if (!result) {
-      const wantRoute = isLikelyFlightCallsign(cleanCall, cleanHex);
-      const [adsbAircraftData, adsbRouteData] = await Promise.all([
-        fetchJsonSafe<AdsbdbAircraftResponse>(
-          `https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(cleanHex)}`,
-        ),
-        wantRoute
-          ? fetchJsonSafe<AdsbdbRouteResponse>(
-              `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cleanCall)}`,
-            )
-          : Promise.resolve(null),
-      ]);
+  const wantRoute = isLikelyFlightCallsign(cleanCall, cleanHex);
+  const [psData, adsbAircraftData, adsbRouteData] = await Promise.all([
+    fetchJsonOrNull<PlanespottersResponse>(
+      `https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(cleanHex)}`,
+    ),
+    fetchJsonOrNull<AdsbdbAircraftResponse>(
+      `https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(cleanHex)}`,
+    ),
+    wantRoute
+      ? fetchJsonOrNull<AdsbdbRouteResponse>(
+          `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(cleanCall)}`,
+        )
+      : Promise.resolve(null),
+  ]);
 
-      result = buildAircraftMediaInfo({
-        cleanHex,
-        cleanCall,
-        psData: null,
-        adsbAircraftData,
-        adsbRouteData,
-      });
-    }
+  const info = buildAircraftMediaInfo({
+    cleanHex,
+    cleanCall,
+    psData,
+    adsbAircraftData,
+    adsbRouteData,
+  });
 
-    mediaCache.set(cacheKey, result);
-    inFlightMedia.delete(cacheKey);
-    return result;
-  })();
-
-  inFlightMedia.set(cacheKey, promise);
-  return promise;
+  return cacheMediaResult(cacheKey, info);
 }
 
 export async function fetchSatelliteMedia(
   noradId: number,
   name: string,
   category: string,
-): Promise<TargetMediaInfo> {
+): Promise<TargetMediaInfo | null> {
   const topic = mapSatelliteToWikiTopic(name, category);
-  const cacheKey = `sat:${noradId}:${topic ?? 'none'}`;
+  if (!topic) return null;
 
-  const existing = mediaCache.get(cacheKey);
-  if (existing) return existing;
+  const cacheKey = `sat:${noradId}:${topic}`;
+  const cached = mediaCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < MEDIA_CACHE_TTL_MS) {
+    return cached.data;
+  }
 
-  const pending = inFlightMedia.get(cacheKey);
-  if (pending) return pending;
+  interface WikiSummaryResponse {
+    title?: string;
+    extract?: string;
+    thumbnail?: { source?: string };
+    originalimage?: { source?: string };
+    content_urls?: { desktop?: { page?: string } };
+  }
 
-  const promise = (async (): Promise<TargetMediaInfo> => {
-    if (!topic) {
-      const empty: TargetMediaInfo = { imageUrl: null, imageAlt: `${name} satellite` };
-      mediaCache.set(cacheKey, empty);
-      inFlightMedia.delete(cacheKey);
-      return empty;
-    }
+  const summary = await fetchJsonOrNull<WikiSummaryResponse>(
+    `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`,
+    5000,
+  );
 
-    const wiki = await fetchJsonSafe<{
-      title?: string;
-      extract?: string;
-      thumbnail?: { source?: string };
-      originalimage?: { source?: string };
-      content_urls?: { desktop?: { page?: string } };
-    }>(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topic)}`);
+  if (!summary) return null;
 
-    const imageUrl = wiki?.thumbnail?.source || wiki?.originalimage?.source || null;
-    const summary = wiki?.extract
-      ? wiki.extract.split('. ').slice(0, 2).join('. ').replace(/\.?$/, '.')
-      : undefined;
+  const info: TargetMediaInfo = {
+    imageUrl: summary.thumbnail?.source || summary.originalimage?.source || null,
+    imageAlt: `${summary.title || name} imagery`,
+    attribution: summary.title ? `Wikipedia · ${summary.title}` : 'Wikipedia',
+    sourceUrl: summary.content_urls?.desktop?.page,
+    summary: summary.extract,
+  };
 
-    const result: TargetMediaInfo = {
-      imageUrl,
-      imageAlt: `${name} (${wiki?.title ?? category})`,
-      attribution: imageUrl ? `Wikimedia / Wikipedia (${wiki?.title ?? topic.replace(/_/g, ' ')})` : undefined,
-      sourceUrl: wiki?.content_urls?.desktop?.page,
-      summary,
-    };
-
-    mediaCache.set(cacheKey, result);
-    inFlightMedia.delete(cacheKey);
-    return result;
-  })();
-
-  inFlightMedia.set(cacheKey, promise);
-  return promise;
+  return cacheMediaResult(cacheKey, info);
 }
