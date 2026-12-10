@@ -81,16 +81,16 @@ export default function App() {
     FALLBACK_OMM_CATALOG.map((omm) => ({ omm, satrec: buildSatRec(omm) })),
   );
   const [rawAircraft, setRawAircraft] = useState<RawAircraftRecord[]>([]);
-  const [adsbSnapshotMs, setAdsbSnapshotMs] = useState<number>(Date.now());
+  const [adsbSnapshotMs, setAdsbSnapshotMs] = useState<number>(() => Date.now());
 
-  const [feedStatus, setFeedStatus] = useState<FeedStatus>({
+  const [feedStatus, setFeedStatus] = useState<FeedStatus>(() => ({
     satSource: 'catalog',
     satCount: FALLBACK_OMM_CATALOG.length,
     satUpdatedAt: Date.now(),
     adsbSource: 'loading',
     adsbCount: 0,
     adsbUpdatedAt: null,
-  });
+  }));
 
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const watchIdRef = useRef<number | null>(null);
@@ -410,6 +410,8 @@ export default function App() {
     );
   }, [selectedId, allSatellites, allAircraft]);
 
+  const selectedTargetId = selectedTarget?.id ?? null;
+
   useEffect(() => {
     if (!selectedTarget) {
       setSelectedMedia(null);
@@ -441,7 +443,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [selectedTarget?.id]);
+  }, [selectedTargetId]);
 
   const trackEpochBucket = Math.floor(nowMs / 30000);
   const { selectedTrack, selectedPass } = useMemo<{
@@ -460,7 +462,7 @@ export default function App() {
       selectedTrack: computeSatelliteTrack(bundle.satrec, bundle.omm, refDate, 72),
       selectedPass: predictNextPass(bundle.satrec, observer, refDate, 5, 18),
     };
-  }, [selectedTarget?.id, satBundles, observer, trackEpochBucket]);
+  }, [selectedTargetId, satBundles, observer, trackEpochBucket]);
 
   const flightBucket = Math.floor(nowMs / 5000);
   const selectedFlightViz: FlightVisualizationData | null = useMemo(() => {
@@ -561,7 +563,7 @@ export default function App() {
       routeTotalKm: null,
       isEstimatedBacktrack: true,
     };
-  }, [selectedTarget?.id, selectedMedia, trailsVersion, flightBucket, nowMs]);
+  }, [selectedTargetId, selectedMedia, trailsVersion, flightBucket, nowMs]);
 
   const handleCameraPresetChange = useCallback((preset: CameraPreset) => {
     setCameraPreset(preset);
