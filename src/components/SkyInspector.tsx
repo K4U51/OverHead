@@ -156,7 +156,17 @@ export function SkyInspector({
     if (selectedTarget && detailScrollRef.current) {
       detailScrollRef.current.scrollTop = 0;
     }
+    setFailedImageUrl(null);
   }, [selectedTarget?.id]);
+
+  useEffect(() => {
+    setFailedImageUrl(null);
+  }, [selectedMedia?.imageUrl]);
+
+  useEffect(() => {
+    setLatInput(observer.lat.toFixed(4));
+    setLonInput(observer.lon.toFixed(4));
+  }, [observer.lat, observer.lon]);
 
   const handleApplyManual = (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,7 +216,6 @@ export function SkyInspector({
           : 'h-[55dvh] lg:h-full lg:w-[400px] xl:w-[420px]'
       }`}
     >
-      {/* Observer Location Header Strip */}
       <div className="px-4 py-3 border-b border-slate-800/90 bg-[#0E1422]">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
@@ -242,7 +251,6 @@ export function SkyInspector({
           </p>
         )}
 
-        {/* Expandable Location / City Preset & Manual Lat/Lon Panel */}
         {locationOpen && (
           <div className="mt-3 pt-3 border-t border-slate-800 space-y-3">
             <div className="grid grid-cols-2 gap-1.5">
@@ -303,7 +311,6 @@ export function SkyInspector({
           </div>
         )}
 
-        {/* Open-Source Feed Status Line */}
         <div className="mt-2 pt-2 border-t border-slate-800/70 flex items-center justify-between gap-2 text-[11px] text-slate-400">
           <div className="truncate font-mono-tabular">
             <span>{satLabel}</span>
@@ -325,7 +332,6 @@ export function SkyInspector({
         </div>
       </div>
 
-      {/* Selected Target Detail View OR Overhead List */}
       {selectedTarget ? (
         <div ref={detailScrollRef} className="flex-1 overflow-y-auto sky-scroll p-4 space-y-3.5">
           <div className="flex items-center justify-between gap-2">
@@ -362,14 +368,13 @@ export function SkyInspector({
             </div>
           </div>
 
-          {/* Target Image Card (shown when photo available from Wikimedia / Planespotters / Airport-Data) */}
           {selectedMedia?.imageUrl && selectedMedia.imageUrl !== failedImageUrl ? (
             <div className="relative rounded-lg overflow-hidden border border-slate-800 bg-[#07090E]">
               <img
                 src={selectedMedia.imageUrl}
                 alt={selectedMedia.imageAlt}
                 loading="lazy"
-                onError={() => setFailedImageUrl(selectedMedia.imageUrl)}
+                onError={() => setFailedImageUrl(selectedMedia.imageUrl ?? null)}
                 className="w-full h-32 sm:h-36 object-cover"
               />
               <div className="absolute inset-x-0 bottom-0 px-2.5 py-1.5 bg-gradient-to-t from-[#07090E]/95 via-[#07090E]/70 to-transparent flex items-center justify-between gap-2 text-[10px] text-slate-300">
@@ -393,7 +398,6 @@ export function SkyInspector({
             </div>
           ) : null}
 
-          {/* Target Identity */}
           <div className="pb-3 border-b border-slate-800">
             <div className="flex items-center gap-2 text-xs font-medium">
               {selectedTarget.kind === 'satellite' ? (
@@ -443,7 +447,6 @@ export function SkyInspector({
             )}
           </div>
 
-          {/* Local Sky Look-Angles + Radar Reticle */}
           <div className="flex items-center justify-between gap-4 p-3 bg-[#101726] border border-slate-800 rounded-lg">
             <div className="grid grid-cols-2 gap-x-5 gap-y-2.5 flex-1">
               <div>
@@ -481,7 +484,6 @@ export function SkyInspector({
             />
           </div>
 
-          {/* Detailed Telemetry Matrix */}
           <div className="grid grid-cols-2 gap-2.5 text-xs">
             <div className="p-2.5 bg-[#0E1422] border border-slate-800/80 rounded-md">
               <div className="text-slate-400">Velocity</div>
@@ -554,7 +556,6 @@ export function SkyInspector({
             )}
           </div>
 
-          {/* Aircraft Flight Travels So Far & Route Progress */}
           {selectedTarget.kind === 'aircraft' && selectedFlightViz && (
             <div className="p-3 bg-[#0E1422] border border-slate-800/80 rounded-md space-y-2.5">
               <div className="flex items-center justify-between gap-2 text-xs font-medium text-slate-200">
@@ -656,7 +657,6 @@ export function SkyInspector({
             </div>
           )}
 
-          {/* Satellite Next Overhead Pass Prediction */}
           {selectedTarget.kind === 'satellite' && (
             <div className="p-3 bg-[#0E1422] border border-slate-800/80 rounded-md">
               <div className="text-xs font-medium text-slate-300">Next Overhead Pass (≥ 5° El)</div>
@@ -689,7 +689,6 @@ export function SkyInspector({
         </div>
       ) : (
         <>
-          {/* Summary Counters & Search/Sort Controls */}
           <div className="px-4 py-2.5 border-b border-slate-800/80 space-y-2.5 bg-[#0B0F19]">
             <div className="flex items-center justify-between text-xs">
               <div className="font-medium text-slate-200">
@@ -731,7 +730,6 @@ export function SkyInspector({
             </div>
           </div>
 
-          {/* Scrollable List of Satellites & Aircraft */}
           <div className="flex-1 overflow-y-auto sky-scroll divide-y divide-slate-800/60">
             {targets.length === 0 ? (
               <div className="p-6 text-center space-y-2">
