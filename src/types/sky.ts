@@ -108,11 +108,15 @@ export interface PassPrediction {
   currentlyOverhead: boolean;
 }
 
+export type SatFeedSource = 'celestrak' | 'tle-api' | 'catalog' | 'loading';
+
+export type AdsbFeedSource = 'adsb.lol' | 'adsb.fi' | 'opensky' | 'sample' | 'unavailable' | 'loading';
+
 export interface FeedStatus {
-  satSource: 'celestrak' | 'tle-api' | 'catalog' | 'loading';
+  satSource: SatFeedSource;
   satCount: number;
   satUpdatedAt: number | null;
-  adsbSource: 'adsb.lol' | 'adsb.fi' | 'opensky' | 'sample' | 'unavailable' | 'loading';
+  adsbSource: AdsbFeedSource;
   adsbCount: number;
   adsbUpdatedAt: number | null;
   adsbError?: string;
@@ -163,4 +167,3 @@ export interface FlightVisualizationData {
   destination?: FlightAirportInfo;
   isEstimatedBacktrack: boolean;
 }
-
