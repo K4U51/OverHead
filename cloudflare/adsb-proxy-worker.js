@@ -123,8 +123,27 @@ export default {
       const photo = ps?.photos?.[0];
       const info = ac?.response?.aircraft;
       const fr = route?.response?.flightroute;
+      const normalizeAp = (ap) => {
+        if (!ap) return null;
+        const lat = Number(ap.latitude ?? ap.lat);
+        const lon = Number(ap.longitude ?? ap.lon);
+        const code = ap.iata_code || ap.icao_code || ap.code;
+        if (!code || !ap.name || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        return {
+          code,
+          iataCode: ap.iata_code,
+          icaoCode: ap.icao_code,
+          name: ap.name,
+          municipality: ap.municipality,
+          country: ap.country_name || ap.country,
+          lat,
+          lon,
+        };
+      };
+      const origin = normalizeAp(fr?.origin);
+      const destination = normalizeAp(fr?.destination);
       return jsonResponse({
-        imageUrl: photo?.thumbnail_large?.src ?? photo?.thumbnail?.src ?? null,
+        imageUrl: photo?.thumbnail_large?.src ?? photo?.thumbnail?.src ?? info?.url_photo_thumbnail ?? info?.url_photo ?? null,
         imageAlt: `${callsign || hex} aircraft`,
         attribution: photo?.photographer ? `Photo by ${photo.photographer} via Planespotters.net` : undefined,
         sourceUrl: photo?.link,
@@ -137,7 +156,7 @@ export default {
               country: info.registered_owner_country_name,
             }
           : undefined,
-        route: fr?.origin && fr?.destination ? { callsign: fr.callsign || callsign, origin: fr.origin, destination: fr.destination } : null,
+        route: origin && destination ? { callsign: fr?.callsign || callsign, origin, destination } : null,
       });
     }
 

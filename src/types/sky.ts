@@ -164,3 +164,9 @@ export interface FlightVisualizationData {
   isEstimatedBacktrack: boolean;
 }
 
+export interface AircraftTrailSegment {
+  id: string;
+  points: OrbitPoint[];
+  isOverhead: boolean;
+}
+

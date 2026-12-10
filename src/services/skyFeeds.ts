@@ -185,7 +185,7 @@ export async function fetchSatellitesClient(): Promise<SatellitesFeedResult> {
 
   const hasBackend = await detectApiBackend();
 
-  if (hasBackend) {
+  if (hasBackend && !API_BASE) {
     try {
       const data = (await fetchJsonWithTimeout(apiUrl('/api/satellites'), 12000)) as {
         source?: 'celestrak' | 'tle-api' | 'catalog';
@@ -206,7 +206,7 @@ export async function fetchSatellitesClient(): Promise<SatellitesFeedResult> {
     }
   }
 
-  // CORS-enabled open-source NORAD TLE API (works on static GitHub Pages & if CelesTrak 403s)
+  // CORS-enabled open-source NORAD TLE API (works on static GitHub Pages & with worker VITE_API_BASE)
   const mirrorRes = await fetchTleMirrorClient();
   if (mirrorRes) {
     writeCachedSatellites(mirrorRes);

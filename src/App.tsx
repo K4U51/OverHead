@@ -6,6 +6,7 @@ import { CITY_PRESETS, SkyInspector, type CityPreset } from './components/SkyIns
 import { FALLBACK_OMM_CATALOG } from './data/fallbackSatellites';
 import type {
   AircraftState,
+  AircraftTrailSegment,
   CameraPreset,
   FeedStatus,
   FilterMode,
@@ -450,7 +451,11 @@ export default function App() {
 
     const req =
       selectedTarget.kind === 'aircraft'
-        ? fetchAircraftMediaAndRoute(selectedTarget.hex, selectedTarget.callsign)
+        ? fetchAircraftMediaAndRoute(
+            selectedTarget.hex,
+            selectedTarget.callsign,
+            selectedTarget.aircraftType,
+          )
         : fetchSatelliteMedia(selectedTarget.noradId, selectedTarget.name, selectedTarget.category);
 
     req
@@ -507,7 +512,14 @@ export default function App() {
     const observedDistanceKm = computePathDistanceKm(observedTrail);
 
     const route = selectedMedia?.route ?? null;
-    if (route) {
+    const validRoute =
+      route !== null &&
+      Number.isFinite(route.origin.lat) &&
+      Number.isFinite(route.origin.lon) &&
+      Number.isFinite(route.destination.lat) &&
+      Number.isFinite(route.destination.lon);
+
+    if (route && validRoute) {
       const startPt = recorded[0] ?? currentPoint;
       const originToStart = interpolateGreatCircle(
         route.origin.lat,
@@ -566,12 +578,12 @@ export default function App() {
       };
     }
 
-    // Immediate heading backtrack vector (~50 km) before multi-poll breadcrumbs accumulate
+    // Immediate heading backtrack vector (~140 km) before multi-poll breadcrumbs accumulate
     const back = projectBacktrackPoint(
       selectedTarget.lat,
       selectedTarget.lon,
       selectedTarget.trackDeg,
-      50,
+      140,
     );
     const backtrackArc = interpolateGreatCircle(
       back.lat,
@@ -580,7 +592,7 @@ export default function App() {
       currentPoint.lon,
       currentPoint.altKm,
       currentPoint.altKm,
-      16,
+      20,
     );
     return {
       traveledArc: backtrackArc,
@@ -592,6 +604,39 @@ export default function App() {
       isEstimatedBacktrack: true,
     };
   }, [selectedTarget?.id, selectedMedia, trailsVersion, flightBucket]);
+
+  // Build visible ambient trails for airborne aircraft on the globe
+  const aircraftTrails: AircraftTrailSegment[] = useMemo(() => {
+    const list: AircraftTrailSegment[] = [];
+    for (const ac of globeAircraft) {
+      if (ac.id === selectedId || ac.altFt < 300) continue;
+      const recorded = flightTrailsRef.current.get(ac.id) ?? [];
+      const currentPt: OrbitPoint = {
+        lat: ac.lat,
+        lon: ac.lon,
+        altKm: ac.altKm,
+        timestampMs: nowMs,
+      };
+      if (recorded.length >= 2) {
+        list.push({
+          id: ac.id,
+          points: [...recorded.slice(-24), currentPt],
+          isOverhead: ac.isOverhead,
+        });
+      } else if (ac.groundSpeedKts > 40) {
+        const back = projectBacktrackPoint(ac.lat, ac.lon, ac.trackDeg, 75);
+        list.push({
+          id: ac.id,
+          points: [
+            { lat: back.lat, lon: back.lon, altKm: ac.altKm, timestampMs: nowMs - 180000 },
+            currentPt,
+          ],
+          isOverhead: ac.isOverhead,
+        });
+      }
+    }
+    return list;
+  }, [globeAircraft, selectedId, trailsVersion, flightBucket]);
 
   const handleCameraPresetChange = useCallback((preset: CameraPreset) => {
     setCameraPreset(preset);
@@ -630,6 +675,7 @@ export default function App() {
             observer={observer}
             satellites={globeSatellites}
             aircraft={globeAircraft}
+            aircraftTrails={aircraftTrails}
             selectedId={selectedId}
             selectedTrack={selectedTrack}
             selectedFlightViz={selectedFlightViz}

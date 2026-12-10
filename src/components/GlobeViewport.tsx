@@ -5,6 +5,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { Eye, EyeOff, Globe2, LocateFixed, Navigation, Compass, ZoomIn, ZoomOut } from 'lucide-react';
 import type {
   AircraftState,
+  AircraftTrailSegment,
   CameraPreset,
   FlightVisualizationData,
   ObserverLocation,
@@ -19,6 +20,7 @@ interface GlobeViewportProps {
   observer: ObserverLocation;
   satellites: SatelliteState[];
   aircraft: AircraftState[];
+  aircraftTrails: AircraftTrailSegment[];
   selectedId: string | null;
   selectedTrack: OrbitPoint[];
   selectedFlightViz: FlightVisualizationData | null;
@@ -285,6 +287,7 @@ export function GlobeViewport({
   observer,
   satellites,
   aircraft,
+  aircraftTrails,
   selectedId,
   selectedTrack,
   selectedFlightViz,
@@ -310,6 +313,7 @@ export function GlobeViewport({
   const observerRef = useRef(observer);
   const satellitesRef = useRef(satellites);
   const aircraftRef = useRef(aircraft);
+  const aircraftTrailsRef = useRef(aircraftTrails);
   const selectedIdRef = useRef(selectedId);
   const selectedTrackRef = useRef(selectedTrack);
   const selectedFlightVizRef = useRef(selectedFlightViz);
@@ -318,6 +322,7 @@ export function GlobeViewport({
   observerRef.current = observer;
   satellitesRef.current = satellites;
   aircraftRef.current = aircraft;
+  aircraftTrailsRef.current = aircraftTrails;
   selectedIdRef.current = selectedId;
   selectedTrackRef.current = selectedTrack;
   selectedFlightVizRef.current = selectedFlightViz;
@@ -622,6 +627,17 @@ export function GlobeViewport({
     trackLine.frustumCulled = false;
     scene.add(trackLine);
 
+    const ambientTrailsGeo = new THREE.BufferGeometry();
+    const ambientTrailsMat = new THREE.LineBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.68,
+    });
+    const ambientTrailsLine = new THREE.LineSegments(ambientTrailsGeo, ambientTrailsMat);
+    ambientTrailsLine.frustumCulled = false;
+    ambientTrailsLine.visible = false;
+    scene.add(ambientTrailsLine);
+
     const flightTraveledGeo = new THREE.BufferGeometry();
     const flightTraveledMat = new THREE.LineBasicMaterial({
       color: 0xfbbf24,
@@ -818,6 +834,7 @@ export function GlobeViewport({
     let prevTime = performance.now();
     let lastTrackRef: OrbitPoint[] | null = null;
     let lastFlightVizRef: FlightVisualizationData | null = null;
+    let lastAmbientTrailsRef: AircraftTrailSegment[] | null = null;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -1052,6 +1069,43 @@ export function GlobeViewport({
         }
       }
 
+      const ambientTrails = aircraftTrailsRef.current;
+      if (ambientTrails !== lastAmbientTrailsRef) {
+        lastAmbientTrailsRef = ambientTrails;
+        let segCount = 0;
+        for (let i = 0; i < ambientTrails.length; i++) {
+          const len = ambientTrails[i].points.length;
+          if (len >= 2) segCount += len - 1;
+        }
+        if (segCount > 0) {
+          const segPos = new Float32Array(segCount * 6);
+          let cursor = 0;
+          for (let i = 0; i < ambientTrails.length; i++) {
+            const trailPts = ambientTrails[i].points;
+            if (trailPts.length < 2) continue;
+            for (let j = 1; j < trailPts.length; j++) {
+              const p0 = trailPts[j - 1];
+              const p1 = trailPts[j];
+              const r0 = altKmToGlobeRadius(p0.altKm, 'aircraft', GLOBE_RADIUS);
+              const r1 = altKmToGlobeRadius(p1.altKm, 'aircraft', GLOBE_RADIUS);
+              const [x0, y0, z0] = latLonRadiusToVec3(p0.lat, p0.lon, r0);
+              const [x1, y1, z1] = latLonRadiusToVec3(p1.lat, p1.lon, r1);
+              segPos[cursor++] = x0;
+              segPos[cursor++] = y0;
+              segPos[cursor++] = z0;
+              segPos[cursor++] = x1;
+              segPos[cursor++] = y1;
+              segPos[cursor++] = z1;
+            }
+          }
+          ambientTrailsGeo.setAttribute('position', new THREE.BufferAttribute(segPos, 3));
+          ambientTrailsGeo.computeBoundingSphere();
+          ambientTrailsLine.visible = true;
+        } else {
+          ambientTrailsLine.visible = false;
+        }
+      }
+
       if (flightViz !== lastFlightVizRef) {
         lastFlightVizRef = flightViz;
         if (flightViz && flightViz.traveledArc.length >= 2) {
@@ -1184,6 +1238,8 @@ export function GlobeViewport({
       adsbMat.dispose();
       trackGeo.dispose();
       trackMat.dispose();
+      ambientTrailsGeo.dispose();
+      ambientTrailsMat.dispose();
       flightTraveledGeo.dispose();
       flightTraveledMat.dispose();
       flightRemainGeo.dispose();

@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildAircraftMediaInfo, isLikelyFlightCallsign, parseAirport } from './mediaParsers';
+import {
+  buildAircraftMediaInfo,
+  isLikelyFlightCallsign,
+  mapAircraftTypeToWikiTopic,
+  normalizeBackendMediaResponse,
+  parseAirport,
+} from './mediaParsers';
 
 test('isLikelyFlightCallsign identifies airline callsigns and excludes hex codes', () => {
   assert.equal(isLikelyFlightCallsign('UAL421', 'A12345'), true);
@@ -77,3 +83,45 @@ test('buildAircraftMediaInfo prefers Planespotters photo and builds route info',
   assert.equal(info.route?.origin.code, 'PEK');
   assert.equal(info.route?.destination.code, 'SFO');
 });
+
+test('mapAircraftTypeToWikiTopic resolves ICAO codes and model names cleanly', () => {
+  assert.equal(mapAircraftTypeToWikiTopic('B738'), 'Boeing_737_Next_Generation');
+  assert.equal(mapAircraftTypeToWikiTopic('A21N'), 'Airbus_A321');
+  assert.equal(mapAircraftTypeToWikiTopic(undefined, 'Boeing', '787-9'), 'Boeing_787_Dreamliner');
+  assert.equal(mapAircraftTypeToWikiTopic('UNKNOWN'), 'Commercial_aircraft');
+});
+
+test('normalizeBackendMediaResponse coerces raw latitude/longitude airport objects to finite lat/lon/code', () => {
+  const normalized = normalizeBackendMediaResponse(
+    {
+      imageUrl: null,
+      imageAlt: 'UAL1372 aircraft',
+      route: {
+        callsign: 'UAL1372',
+        origin: {
+          iata_code: 'SFO',
+          name: 'San Francisco International Airport',
+          municipality: 'San Francisco',
+          latitude: 37.6189,
+          longitude: -122.375,
+        },
+        destination: {
+          iata_code: 'LAS',
+          name: 'Harry Reid International Airport',
+          municipality: 'Las Vegas',
+          latitude: 36.0801,
+          longitude: -115.1522,
+        },
+      },
+    },
+    'A62825',
+    'UAL1372',
+  );
+
+  assert.ok(normalized?.route);
+  assert.equal(normalized.route.origin.code, 'SFO');
+  assert.equal(normalized.route.origin.lat, 37.6189);
+  assert.equal(normalized.route.destination.code, 'LAS');
+  assert.equal(normalized.route.destination.lon, -115.1522);
+});
+
