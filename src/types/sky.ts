@@ -167,6 +167,7 @@ export interface FlightVisualizationData {
 export interface AircraftTrailSegment {
   id: string;
   points: OrbitPoint[];
+  altFt: number;
   isOverhead: boolean;
 }
 

@@ -28,6 +28,7 @@ import {
   formatCompassBearing,
   formatCoord,
   formatRelativeTime,
+  getAircraftAltitudeBand,
 } from '../utils/skyMath';
 
 export interface CityPreset {
@@ -76,17 +77,19 @@ function SkyRadarReticle({
   azimuthDeg,
   elevationDeg,
   kind,
+  accentColor,
 }: {
   azimuthDeg: number;
   elevationDeg: number;
   kind: 'satellite' | 'aircraft';
+  accentColor?: string;
 }) {
   const clampedEl = Math.max(0, Math.min(90, elevationDeg));
   const radius = ((90 - clampedEl) / 90) * 34;
   const rad = ((azimuthDeg - 90) * Math.PI) / 180;
   const cx = 44 + radius * Math.cos(rad);
   const cy = 44 + radius * Math.sin(rad);
-  const dotColor = kind === 'satellite' ? '#22d3ee' : '#f59e0b';
+  const dotColor = accentColor ?? (kind === 'satellite' ? '#22d3ee' : '#f59e0b');
 
   return (
     <svg
@@ -411,10 +414,15 @@ export function SkyInspector({
                   Satellite
                 </span>
               ) : (
-                <span className="text-amber-400 flex items-center gap-1">
-                  <Plane className="w-3.5 h-3.5" />
-                  ADS-B Aircraft
-                </span>
+                (() => {
+                  const acBand = getAircraftAltitudeBand(selectedTarget.altFt);
+                  return (
+                    <span className="flex items-center gap-1" style={{ color: acBand.cssHex }}>
+                      <Plane className="w-3.5 h-3.5" />
+                      ADS-B Aircraft · {acBand.label} ({acBand.rangeLabel})
+                    </span>
+                  );
+                })()
               )}
               <span aria-hidden="true" className="text-slate-600">
                 ·
@@ -479,6 +487,15 @@ export function SkyInspector({
                     ? `${Math.round(selectedTarget.altKm).toLocaleString()} km`
                     : `${Math.round(selectedTarget.altFt).toLocaleString()} ft`}
                 </div>
+                {selectedTarget.kind === 'aircraft' && (
+                  <div
+                    className="text-[10px] font-mono-tabular mt-0.5"
+                    style={{ color: getAircraftAltitudeBand(selectedTarget.altFt).cssHex }}
+                  >
+                    {getAircraftAltitudeBand(selectedTarget.altFt).label} ·{' '}
+                    {getAircraftAltitudeBand(selectedTarget.altFt).rangeLabel}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -486,6 +503,11 @@ export function SkyInspector({
               azimuthDeg={selectedTarget.azimuthDeg}
               elevationDeg={selectedTarget.elevationDeg}
               kind={selectedTarget.kind}
+              accentColor={
+                selectedTarget.kind === 'aircraft'
+                  ? getAircraftAltitudeBand(selectedTarget.altFt).cssHex
+                  : undefined
+              }
             />
           </div>
 
@@ -754,6 +776,7 @@ export function SkyInspector({
             ) : (
               targets.slice(0, 80).map((t) => {
                 const isSat = t.kind === 'satellite';
+                const acBand = isSat ? null : getAircraftAltitudeBand(t.altFt);
                 return (
                   <button
                     key={t.id}
@@ -764,10 +787,17 @@ export function SkyInspector({
                     <div className="flex items-center gap-3 min-w-0">
                       <span
                         className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 border ${
-                          isSat
-                            ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400'
-                            : 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+                          isSat ? 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400' : ''
                         }`}
+                        style={
+                          acBand
+                            ? {
+                                color: acBand.cssHex,
+                                borderColor: `${acBand.cssHex}55`,
+                                backgroundColor: `${acBand.cssHex}18`,
+                              }
+                            : undefined
+                        }
                         aria-hidden="true"
                       >
                         {isSat ? <Satellite className="w-4 h-4" /> : <Plane className="w-4 h-4" />}
@@ -778,9 +808,14 @@ export function SkyInspector({
                           {isSat ? t.name : t.callsign}
                         </div>
                         <div className="text-[11px] text-slate-400 truncate font-mono-tabular">
-                          {isSat
-                            ? `${t.category} · ${Math.round(t.altKm)} km`
-                            : `${t.aircraftType || 'Aircraft'} · ${Math.round(t.altFt).toLocaleString()} ft`}
+                          {isSat ? (
+                            `${t.category} · ${Math.round(t.altKm)} km`
+                          ) : (
+                            <>
+                              {t.aircraftType || 'Aircraft'} · {Math.round(t.altFt).toLocaleString()} ft ·{' '}
+                              <span style={{ color: acBand?.cssHex }}>{acBand?.label}</span>
+                            </>
+                          )}
                         </div>
                       </div>
                     </div>
@@ -791,9 +826,10 @@ export function SkyInspector({
                           t.isOverhead
                             ? isSat
                               ? 'text-cyan-300'
-                              : 'text-amber-300'
+                              : ''
                             : 'text-slate-400'
                         }`}
+                        style={t.isOverhead && acBand ? { color: acBand.cssHex } : undefined}
                       >
                         {t.elevationDeg.toFixed(1)}° El
                       </div>

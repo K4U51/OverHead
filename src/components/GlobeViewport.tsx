@@ -13,7 +13,13 @@ import type {
   SatelliteState,
 } from '../types/sky';
 import { createEarthTextures } from '../utils/earthTexture';
-import { altKmToGlobeRadius, getSunDirectionVec3, latLonRadiusToVec3 } from '../utils/skyMath';
+import {
+  AIRCRAFT_ALTITUDE_BANDS,
+  altKmToGlobeRadius,
+  getAircraftAltitudeBand,
+  getSunDirectionVec3,
+  latLonRadiusToVec3,
+} from '../utils/skyMath';
 import { pickClosestTargetOnScreen, type PickCandidate } from '../utils/skyPicking';
 
 interface GlobeViewportProps {
@@ -194,6 +200,7 @@ function createHeroAircraftGroup(): THREE.Group {
   beacon.position.set(0, 0.0062, -0.0095);
   group.add(beacon);
 
+  group.userData.accentMat = wingMat;
   return group;
 }
 
@@ -304,6 +311,7 @@ export function GlobeViewport({
     label: string;
     sub: string;
     kind: 'satellite' | 'aircraft';
+    accentCss?: string;
     x: number;
     y: number;
     canvasW: number;
@@ -606,10 +614,10 @@ export function GlobeViewport({
     const adsbGeo = createAircraftGeometry();
     const adsbMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      emissive: 0xd97706,
-      emissiveIntensity: 0.45,
-      roughness: 0.3,
-      metalness: 0.55,
+      emissive: 0x0f172a,
+      emissiveIntensity: 0.16,
+      roughness: 0.4,
+      metalness: 0.18,
     });
     const adsbInstanced = new THREE.InstancedMesh(adsbGeo, adsbMat, MAX_ADSB_INSTANCES);
     adsbInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -629,9 +637,10 @@ export function GlobeViewport({
 
     const ambientTrailsGeo = new THREE.BufferGeometry();
     const ambientTrailsMat = new THREE.LineBasicMaterial({
-      color: 0xfbbf24,
+      color: 0xffffff,
+      vertexColors: true,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
     });
     const ambientTrailsLine = new THREE.LineSegments(ambientTrailsGeo, ambientTrailsMat);
     ambientTrailsLine.frustumCulled = false;
@@ -721,6 +730,7 @@ export function GlobeViewport({
       kind: 'satellite' | 'aircraft';
       label: string;
       sub: string;
+      accentCss?: string;
       xyz: [number, number, number];
     }> = [];
     let downX = 0;
@@ -781,6 +791,7 @@ export function GlobeViewport({
           label: found.meta.label,
           sub: found.meta.sub,
           kind: found.meta.kind,
+          accentCss: found.meta.accentCss,
           x: found.x,
           y: found.y,
           canvasW: found.canvasW,
@@ -989,6 +1000,7 @@ export function GlobeViewport({
 
       for (let i = 0; i < acCount; i++) {
         const ac = acs[i];
+        const band = getAircraftAltitudeBand(ac.altFt);
         const r = altKmToGlobeRadius(ac.altKm, 'aircraft', GLOBE_RADIUS);
         const [px, py, pz] = latLonRadiusToVec3(ac.lat, ac.lon, r);
         _vecA.set(px, py, pz);
@@ -996,7 +1008,8 @@ export function GlobeViewport({
           id: ac.id,
           kind: 'aircraft',
           label: ac.callsign,
-          sub: `${ac.aircraftType || 'Aircraft'} · ${Math.round(ac.altFt).toLocaleString()} ft · ${ac.elevationDeg.toFixed(0)}° El`,
+          sub: `${ac.aircraftType || 'Aircraft'} · ${Math.round(ac.altFt).toLocaleString()} ft (${band.label}) · ${ac.elevationDeg.toFixed(0)}° El`,
+          accentCss: band.cssHex,
           xyz: [px, py, pz],
         });
         _normal.copy(_vecA).normalize();
@@ -1024,20 +1037,26 @@ export function GlobeViewport({
         adsbInstanced.setMatrixAt(i, _mat4);
 
         if (isSel) {
-          _color.setHex(0xfef08a);
+          _color.setHex(band.colorHex);
           selectedAcFound = true;
           heroAcGroup.visible = true;
           heroAcGroup.position.copy(_vecA);
           heroAcGroup.quaternion.copy(_quat);
           const heroScale = THREE.MathUtils.clamp(0.11 + camSurfaceDist * 0.75, 0.18, 0.9);
           heroAcGroup.scale.setScalar(heroScale);
+          const heroAccentMat = heroAcGroup.userData.accentMat as THREE.MeshStandardMaterial | undefined;
+          if (heroAccentMat) {
+            heroAccentMat.color.setHex(band.colorHex);
+            heroAccentMat.emissive.setHex(band.colorHex);
+            heroAccentMat.emissiveIntensity = 0.35;
+          }
+          flightTraveledMat.color.setHex(band.colorHex);
+          originPinMat.color.setHex(band.colorHex);
           selectedTargetVec = _vecB.copy(_vecA);
           const [gx, gy, gz] = latLonRadiusToVec3(ac.lat, ac.lon, GLOBE_RADIUS);
           selectedGroundVec = _vecC.set(gx, gy, gz);
-        } else if (ac.isOverhead) {
-          _color.setHex(0xf59e0b);
         } else {
-          _color.setHex(0xb45309);
+          _color.setHex(band.colorHex);
         }
         adsbInstanced.setColorAt(i, _color);
       }
@@ -1079,10 +1098,15 @@ export function GlobeViewport({
         }
         if (segCount > 0) {
           const segPos = new Float32Array(segCount * 6);
+          const segColors = new Float32Array(segCount * 6);
           let cursor = 0;
+          let colorCursor = 0;
           for (let i = 0; i < ambientTrails.length; i++) {
-            const trailPts = ambientTrails[i].points;
+            const trail = ambientTrails[i];
+            const trailPts = trail.points;
             if (trailPts.length < 2) continue;
+            const trailBand = getAircraftAltitudeBand(trail.altFt);
+            _color.setHex(trailBand.colorHex);
             for (let j = 1; j < trailPts.length; j++) {
               const p0 = trailPts[j - 1];
               const p1 = trailPts[j];
@@ -1096,9 +1120,17 @@ export function GlobeViewport({
               segPos[cursor++] = x1;
               segPos[cursor++] = y1;
               segPos[cursor++] = z1;
+
+              segColors[colorCursor++] = _color.r;
+              segColors[colorCursor++] = _color.g;
+              segColors[colorCursor++] = _color.b;
+              segColors[colorCursor++] = _color.r;
+              segColors[colorCursor++] = _color.g;
+              segColors[colorCursor++] = _color.b;
             }
           }
           ambientTrailsGeo.setAttribute('position', new THREE.BufferAttribute(segPos, 3));
+          ambientTrailsGeo.setAttribute('color', new THREE.BufferAttribute(segColors, 3));
           ambientTrailsGeo.computeBoundingSphere();
           ambientTrailsLine.visible = true;
         } else {
@@ -1278,6 +1310,11 @@ export function GlobeViewport({
             className={`font-semibold truncate ${
               hoveredChip.kind === 'satellite' ? 'text-cyan-300' : 'text-amber-300'
             }`}
+            style={
+              hoveredChip.kind === 'aircraft' && hoveredChip.accentCss
+                ? { color: hoveredChip.accentCss }
+                : undefined
+            }
           >
             {hoveredChip.label}
           </div>
@@ -1292,19 +1329,33 @@ export function GlobeViewport({
         </div>
       )}
 
-      <div className="pointer-events-none absolute top-3 left-3.5 z-10 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono-tabular text-slate-400">
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
-          <span className="text-slate-300">You (GPS)</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-2 h-2 rotate-45 bg-cyan-400" aria-hidden="true" />
-          <span className="text-slate-300">Satellites</span>
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="inline-block w-2 h-2 bg-amber-400" aria-hidden="true" />
-          <span className="text-slate-300">ADS-B Aircraft</span>
-        </span>
+      <div
+        aria-label="Map legend and plane altitude colors"
+        className="pointer-events-none absolute top-3 left-3 z-10 max-w-[calc(100vw-24px)] bg-[#07090E]/75 backdrop-blur-xs border border-slate-800/80 rounded-md px-2.5 py-1.5 space-y-1 text-[11px] font-mono-tabular text-slate-300"
+      >
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5">
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-2 h-2 rounded-full bg-emerald-400" aria-hidden="true" />
+            <span>You (GPS)</span>
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="inline-block w-2 h-2 rotate-45 bg-cyan-400" aria-hidden="true" />
+            <span>Satellites</span>
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] text-slate-400">
+          <span className="text-slate-300">Planes by height:</span>
+          {AIRCRAFT_ALTITUDE_BANDS.map((band) => (
+            <span key={band.id} className="flex items-center gap-1">
+              <span
+                className="inline-block w-2 h-2 rounded-xs"
+                style={{ backgroundColor: band.cssHex }}
+                aria-hidden="true"
+              />
+              <span style={{ color: band.cssHex }}>{band.rangeLabel}</span>
+            </span>
+          ))}
+        </div>
       </div>
 
       <div className="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1 max-w-[calc(100vw-16px)]">

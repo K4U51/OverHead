@@ -17,6 +17,31 @@ const WGS84_E2 = 6.69437999014e-3;
 
 export const OVERHEAD_ELEVATION_MASK_DEG = 5;
 
+export interface AircraftAltitudeBand {
+  id: 'ground' | 'low' | 'mid' | 'high' | 'cruise';
+  label: string;
+  rangeLabel: string;
+  colorHex: number;
+  cssHex: string;
+}
+
+export const AIRCRAFT_ALTITUDE_BANDS: readonly AircraftAltitudeBand[] = [
+  { id: 'ground', label: 'Ground', rangeLabel: '<1k ft', colorHex: 0x94a3b8, cssHex: '#94a3b8' },
+  { id: 'low', label: 'Low', rangeLabel: '1–10k', colorHex: 0xa3e635, cssHex: '#a3e635' },
+  { id: 'mid', label: 'Mid', rangeLabel: '10–25k', colorHex: 0xfbbf24, cssHex: '#fbbf24' },
+  { id: 'high', label: 'High', rangeLabel: '25–35k', colorHex: 0xfb923c, cssHex: '#fb923c' },
+  { id: 'cruise', label: 'Cruise', rangeLabel: '35k+ ft', colorHex: 0xc084fc, cssHex: '#c084fc' },
+];
+
+export function getAircraftAltitudeBand(altFt: number): AircraftAltitudeBand {
+  const safeFt = Number.isFinite(altFt) ? Math.max(0, altFt) : 0;
+  if (safeFt < 1000) return AIRCRAFT_ALTITUDE_BANDS[0];
+  if (safeFt < 10000) return AIRCRAFT_ALTITUDE_BANDS[1];
+  if (safeFt < 25000) return AIRCRAFT_ALTITUDE_BANDS[2];
+  if (safeFt < 35000) return AIRCRAFT_ALTITUDE_BANDS[3];
+  return AIRCRAFT_ALTITUDE_BANDS[4];
+}
+
 function normalizeLongitudeDeg(lonDeg: number): number {
   return (((lonDeg + 180) % 360) + 360) % 360 - 180;
 }

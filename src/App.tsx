@@ -621,6 +621,7 @@ export default function App() {
         list.push({
           id: ac.id,
           points: [...recorded.slice(-24), currentPt],
+          altFt: ac.altFt,
           isOverhead: ac.isOverhead,
         });
       } else if (ac.groundSpeedKts > 40) {
@@ -631,6 +632,7 @@ export default function App() {
             { lat: back.lat, lon: back.lon, altKm: ac.altKm, timestampMs: nowMs - 180000 },
             currentPt,
           ],
+          altFt: ac.altFt,
           isOverhead: ac.isOverhead,
         });
       }

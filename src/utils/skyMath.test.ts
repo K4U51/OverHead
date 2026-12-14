@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { FALLBACK_OMM_CATALOG } from '../data/fallbackSatellites';
 import {
   altKmToGlobeRadius,
+  AIRCRAFT_ALTITUDE_BANDS,
   buildSatRec,
   computeLookAnglesFromGeodetic,
   computePathDistanceKm,
   computeSatelliteTrack,
   enrichAircraftState,
   formatCompassBearing,
+  getAircraftAltitudeBand,
   interpolateGreatCircle,
   latLonRadiusToVec3,
   mapSatelliteToWikiTopic,
@@ -116,4 +118,18 @@ test('interpolateGreatCircle, computePathDistanceKm, projectBacktrackPoint, and 
 
   assert.equal(mapSatelliteToWikiTopic('ISS (ZARYA)', 'Space Station'), 'International_Space_Station');
   assert.equal(mapSatelliteToWikiTopic('GPS BIIR-11', 'Navigation'), 'Global_Positioning_System');
+});
+
+test('getAircraftAltitudeBand classifies aircraft heights into distinct color bands', () => {
+  assert.equal(AIRCRAFT_ALTITUDE_BANDS.length, 5);
+  assert.equal(getAircraftAltitudeBand(0).id, 'ground');
+  assert.equal(getAircraftAltitudeBand(-50).id, 'ground');
+  assert.equal(getAircraftAltitudeBand(Number.NaN).id, 'ground');
+  assert.equal(getAircraftAltitudeBand(4500).id, 'low');
+  assert.equal(getAircraftAltitudeBand(18500).id, 'mid');
+  assert.equal(getAircraftAltitudeBand(31000).id, 'high');
+  assert.equal(getAircraftAltitudeBand(38000).id, 'cruise');
+
+  const uniqueHexes = new Set(AIRCRAFT_ALTITUDE_BANDS.map((b) => b.colorHex));
+  assert.equal(uniqueHexes.size, 5);
 });
